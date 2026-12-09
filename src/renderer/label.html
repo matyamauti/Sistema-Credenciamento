@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:"
+    />
+    <title>Etiqueta</title>
+    <style>
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        background: #fff;
+        color: #000;
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+      }
+
+      /* A folha tem exatamente o tamanho da etiqueta; o padding reserva a
+         zona não imprimível das bordas e a deriva do papel. */
+      #sheet {
+        position: relative;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        overflow: hidden;
+        background: #fff;
+      }
+
+      #layout {
+        position: relative;
+        left: var(--printer-offset, 0px);
+        display: flex;
+        align-items: center;
+        width: 100%;
+      }
+
+      #content {
+        display: flex;
+        flex-direction: column;
+        align-items: stretch;
+        justify-content: center;
+        text-align: center;
+        text-align-last: center;
+        flex: 1;
+        min-width: 0;
+        font-family: 'Segoe UI', 'Segoe UI Variable', Tahoma, Arial, sans-serif;
+        font-weight: 400;
+        line-height: 1.18;
+      }
+
+      #qr {
+        flex: none;
+        background: #fff;
+        fill: #000;
+        shape-rendering: crispEdges;
+      }
+
+      #content > div {
+        min-width: 0;
+        white-space: normal;
+        overflow-wrap: anywhere;
+        text-wrap: balance;
+      }
+
+      [hidden] {
+        display: none !important;
+      }
+
+      /* Réguas de 10 mm da etiqueta de teste: conferem escala e margens. */
+      .tick {
+        position: absolute;
+        background: #000;
+      }
+
+      .tick.h {
+        height: 1px;
+        left: 0;
+      }
+
+      .tick.v {
+        width: 1px;
+        top: 0;
+      }
+
+      #frame {
+        position: absolute;
+        inset: 0;
+        border: 1px dashed #999;
+        pointer-events: none;
+      }
+
+      #alignment-marks {
+        position: absolute;
+        bottom: 4mm;
+        left: calc(10mm + var(--printer-offset, 0px));
+        right: calc(10mm - var(--printer-offset, 0px));
+        height: 2mm;
+        border-inline: 1px solid #000;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="sheet">
+      <div id="layout">
+        <div id="content">
+          <div id="name"></div>
+          <div id="company"></div>
+          <div id="role"></div>
+        </div>
+        <svg id="qr" role="img" aria-label="QR Code para WhatsApp" hidden><path></path></svg>
+      </div>
+      <div id="rulers"></div>
+      <div id="frame" hidden></div>
+      <div id="alignment-marks" hidden></div>
+    </div>
+    <script type="module" src="/src/label/label.ts"></script>
+  </body>
+</html>

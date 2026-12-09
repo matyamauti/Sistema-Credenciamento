@@ -1,0 +1,48 @@
+{
+  "name": "credenciamento-empreenda",
+  "version": "1.0.0",
+  "description": "Credenciamento presencial offline para eventos",
+  "author": "EmpreendaSim",
+  "license": "UNLICENSED",
+  "private": true,
+  "main": "./out/main/index.js",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
+    "build": "electron-vite build",
+    "rebuild": "electron-builder install-app-deps",
+    "dist": "npm run build && electron-builder --win --x64",
+    "dist:portable": "npm run build && electron-builder --win --x64 --dir --config.forceCodeSigning=false --config.directories.output=out/portable-check",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "check:ui": "electron . --user-data-dir=out/ui-check/dados --cred-ui-snapshot=out/ui-check",
+    "check:label": "electron scripts/label-check.cjs",
+    "make:icon": "electron scripts/make-icon.cjs",
+    "check:rede": "vitest run test/rede.test.ts",
+    "check:carga": "node scripts/carga-rede.cjs"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "4.3.5",
+    "@types/better-sqlite3": "9.6.0",
+    "@types/node": "26.6.11",
+    "@types/qrcode": "1.5.6",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.0",
+    "electron": "45.5.0",
+    "electron-builder": "26.18.0",
+    "electron-vite": "6.0.0",
+    "jsqr": "1.4.0",
+    "qrcode": "1.5.4",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "tailwindcss": "4.3.5",
+    "typescript": "7.0.2",
+    "vite": "8.4.0",
+    "vitest": "5.1.2"
+  },
+  "dependencies": {
+    "better-sqlite3": "13.2.0",
+    "exceljs": "4.4.0"
+  }
+}

@@ -1,0 +1,375 @@
+@import 'tailwindcss';
+
+@font-face {
+  font-family: 'Amsi Pro';
+  src: url('./assets/AmsiPro-Regular.otf') format('opentype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@theme {
+  --font-sans: 'Amsi Pro', 'Segoe UI', Arial, sans-serif;
+
+  --color-ink-50: #f5f7f5;
+  --color-ink-100: #e9edea;
+  --color-ink-200: #d4ddd7;
+  --color-ink-300: #bac6be;
+  --color-ink-400: #85968a;
+  --color-ink-500: #54665b;
+  --color-ink-600: #3d5045;
+  --color-ink-700: #2c3b32;
+  --color-ink-800: #19261e;
+  --color-ink-900: #080a09;
+
+  --color-brand-500: #008649;
+  --color-brand-600: #00b85f;
+  --color-brand-700: #00a957;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    margin: 0;
+    font-family: var(--font-sans);
+    color: var(--color-ink-800);
+    background: var(--color-ink-900);
+    -webkit-font-smoothing: antialiased;
+    overflow: hidden;
+  }
+
+  /* O balcão opera por teclado: o foco tem de ser inequívoco. */
+  :focus-visible {
+    outline: 3px solid var(--color-brand-500);
+    outline-offset: 2px;
+  }
+
+  input,
+  select,
+  button {
+    font: inherit;
+  }
+
+  button {
+    touch-action: manipulation;
+    user-select: none;
+  }
+
+  input[type='checkbox'],
+  input[type='range'],
+  input[type='radio'] {
+    accent-color: var(--color-brand-600);
+  }
+}
+
+@utility field-input {
+  width: 100%;
+  min-width: 0;
+  min-height: 2.875rem;
+  border-radius: 0.625rem;
+  border: 1px solid var(--color-ink-200);
+  background: var(--color-ink-50);
+  padding: 0.625rem 0.75rem;
+  font-size: 1rem;
+  color: var(--color-ink-900);
+  transition:
+    border-color 120ms ease,
+    box-shadow 120ms ease;
+}
+
+@utility field-input-error {
+  border-color: #dc2626;
+  box-shadow: 0 0 0 1px #dc2626;
+}
+
+.app-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  background: var(--color-ink-900);
+}
+
+.app-header {
+  z-index: 1;
+  flex: none;
+  color: #fff;
+  background: var(--color-ink-900);
+  border-bottom: 1px solid var(--color-ink-700);
+}
+
+.app-header-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  max-width: 80rem;
+  margin-inline: auto;
+  padding: 0.75rem clamp(1rem, 4vw, 3rem);
+}
+
+.app-brand {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  min-width: 0;
+  font-size: 1.0625rem;
+  font-weight: 750;
+}
+
+.app-brand > :last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app-brand-mark {
+  flex: none;
+  width: 2rem;
+  aspect-ratio: 1;
+  border-radius: 0.55rem;
+  object-fit: cover;
+}
+
+.app-nav {
+  display: flex;
+  flex: none;
+  gap: 0.25rem;
+}
+
+.app-nav-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  min-height: 2.75rem;
+  padding-inline: 0.75rem;
+  border-radius: 0.5rem;
+  color: var(--color-ink-200);
+  font-size: 0.875rem;
+  font-weight: 650;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .app-nav-button:hover {
+    background: var(--color-ink-800);
+    color: #fff;
+  }
+}
+
+.app-nav-button:active,
+.app-nav-button[aria-current] {
+  background: var(--color-brand-600);
+  color: var(--color-ink-900);
+}
+
+.app-nav-count {
+  padding-inline: 0.3rem;
+  border-radius: 0.3rem;
+  background: #ffd778;
+  color: #442900;
+  font-size: 0.6875rem;
+}
+
+.registration-screen {
+  position: relative;
+  height: 100%;
+  overflow: hidden;
+  background: var(--color-ink-900);
+}
+
+.registration-background {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+}
+
+.registration-screen::after {
+  position: absolute;
+  z-index: 0;
+  inset: 0;
+  background: linear-gradient(90deg, #080a09bf, transparent 70%);
+  content: '';
+  pointer-events: none;
+}
+
+.registration-scroll {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow-y: auto;
+  overflow-anchor: none;
+  overscroll-behavior: contain;
+  padding: clamp(1rem, 4vw, 3rem);
+}
+
+.registration-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.4fr);
+  align-items: center;
+  gap: clamp(1.5rem, 5vw, 4.75rem);
+  width: min(100%, 71rem);
+  margin: auto;
+}
+
+.registration-intro {
+  min-width: 0;
+  color: #fff;
+}
+
+.registration-intro h1 {
+  border-left: 0.25rem solid var(--color-brand-600);
+  padding-left: 0.75rem;
+  font-size: clamp(2rem, 3.55vw, 3.3rem);
+  font-weight: 780;
+  line-height: 1.1;
+  letter-spacing: -0.035em;
+  overflow-wrap: anywhere;
+  text-shadow: 0 2px 12px var(--color-ink-900);
+}
+
+.registration-content {
+  display: grid;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.registration-form {
+  min-width: 0;
+  padding: clamp(1.125rem, 3vw, 2.25rem);
+  border: 1px solid var(--color-ink-200);
+  border-radius: 1.25rem;
+  background: #fff;
+  box-shadow: 0 1.25rem 3rem #080a0966;
+}
+
+.registration-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+  margin-top: 1.25rem;
+}
+
+.registration-submit {
+  flex: 1;
+  min-height: 3rem;
+  font-size: 1rem;
+}
+
+.participants-table {
+  overflow-wrap: anywhere;
+}
+
+.participant-label {
+  display: none;
+}
+
+@media (max-width: 47.99rem) {
+  .participants-table,
+  .participants-table tbody {
+    display: block;
+  }
+
+  .participants-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .participants-table tbody tr {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.5rem;
+    padding: 0.875rem;
+  }
+
+  .participants-table tbody td {
+    display: block;
+    padding: 0;
+  }
+
+  .participants-table td[colspan] {
+    padding-block: 1.5rem;
+  }
+
+  .participant-wide {
+    grid-column: 1 / -1;
+  }
+
+  .participant-label {
+    display: block;
+    margin-bottom: 0.2rem;
+    color: var(--color-ink-500);
+    font-size: 0.75rem;
+    font-weight: 650;
+  }
+}
+
+@media (max-width: 56rem) {
+  .registration-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1rem;
+    max-width: 43rem;
+  }
+}
+
+@media (max-width: 36rem) {
+  .app-header-inner {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.4rem;
+    padding-block: 0.5rem;
+  }
+
+  .app-nav {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: 1fr;
+  }
+
+  .app-nav-button {
+    padding-inline: 0.25rem;
+  }
+
+  .registration-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (min-width: 36.01rem) and (max-height: 40rem) {
+  .registration-scroll {
+    padding-block: 1rem;
+  }
+
+  .registration-form {
+    padding-block: 1rem;
+  }
+
+  .registration-fields {
+    gap: 0.625rem 1rem;
+    margin-top: 0.875rem;
+  }
+
+  .registration-actions {
+    margin-top: 1rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .field-input,
+  .app-shell button {
+    transition: none;
+  }
+}

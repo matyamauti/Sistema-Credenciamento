@@ -1,0 +1,47 @@
+appId: com.empreendasim.credenciamento
+productName: Credenciamento Empreenda
+copyright: EmpreendaSim
+
+# Sem certificado de assinatura: a distribuição é feita com o Controle
+# Inteligente de Aplicativo desativado nos notebooks do evento.
+forceCodeSigning: false
+
+directories:
+  buildResources: build
+  output: release
+
+files:
+  - out/main/**
+  - out/preload/**
+  - out/renderer/**
+  - package.json
+  - '!**/*.map'
+  - '!**/{.eslintrc,.prettierrc,tsconfig*.json,*.md}'
+  # Binários pré-compilados de outras plataformas não vão para o notebook.
+  - '!**/better-sqlite3/prebuilds/{darwin,linux,linuxmusl}-*'
+
+# Binarios nativos (better-sqlite3) precisam ficar fora do asar para serem carregados.
+asarUnpack:
+  - '**/*.node'
+  - '**/better-sqlite3/**'
+
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  artifactName: CredenciamentoEmpreenda-Setup-${version}.${ext}
+
+nsis:
+  oneClick: true
+  perMachine: false
+  createDesktopShortcut: always
+  createStartMenuShortcut: true
+  shortcutName: Credenciamento
+  allowToChangeInstallationDirectory: false
+  # Dados do app ficam em %APPDATA% e Documentos; nunca sao apagados na desinstalacao.
+  deleteAppDataOnUninstall: false
+
+# Nada deve ser baixado durante a instalacao no notebook do evento.
+npmRebuild: false
+buildDependenciesFromSource: false
