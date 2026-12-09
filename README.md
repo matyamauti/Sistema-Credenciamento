@@ -12,9 +12,12 @@ Aplicativo Windows para credenciamento presencial em eventos. Em um clique, o op
 
 ## Central do evento
 
+![Painel da Central com os totais do evento, a área de balcões e a lista de cadastros](docs/imagens/tela-central.png)
+
+No **Painel da Central**, a organização acompanha quais balcões estão conectados, filtra os cadastros por balcão e consulta o total do dia e do evento. A Central gera uma **planilha consolidada em XLSX** e a atualiza conforme recebe os cadastros de todos os balcões. Ao final do evento, o arquivo reúne os participantes credenciados.
+
 | Tela | Para que serve |
 | --- | --- |
-| **Painel** | Acompanha os cadastros recebidos em tempo real, os totais do evento e o estado de cada balcão. |
 | **Consulta** | Busca, corrige e remove cadastros, permite reimprimir etiquetas e reúne a importação da lista de inscritos. |
 | **Configurações** | Define o papel do notebook, o pareamento, a impressora e o destino da planilha. O acesso é protegido por PIN. |
 
