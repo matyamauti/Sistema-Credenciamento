@@ -12,7 +12,7 @@ import type { AppStatus, StepEvent } from '@shared/types'
 
 const api: RendererApi = {
   register: (input, options) => ipcRenderer.invoke(CH.register, input, options),
-  update: (id, input) => ipcRenderer.invoke(CH.update, id, input),
+  update: (id, input, badgeName) => ipcRenderer.invoke(CH.update, id, input, badgeName),
   removeParticipant: (id) => ipcRenderer.invoke(CH.removeParticipant, id),
   search: (query) => ipcRenderer.invoke(CH.search, query),
   recent: (limit, origin) => ipcRenderer.invoke(CH.recent, limit, origin),
@@ -66,9 +66,11 @@ const api: RendererApi = {
   inviteeStatus: () => ipcRenderer.invoke(CH.inviteesStatus),
   previewInvitees: (file) => ipcRenderer.invoke(CH.inviteesPreview, file),
   chooseInviteeFile: () => ipcRenderer.invoke(CH.inviteesChoose),
-  importInvitees: (file) => ipcRenderer.invoke(CH.inviteesImport, file),
+  importInvitees: (file, modo, empresa) =>
+    ipcRenderer.invoke(CH.inviteesImport, file, modo, empresa),
   clearInvitees: () => ipcRenderer.invoke(CH.inviteesClear),
   searchInvitees: (term) => ipcRenderer.invoke(CH.inviteesSearch, term),
+  inviteeByTicket: (codigo) => ipcRenderer.invoke(CH.inviteesByTicket, codigo),
   localAddresses: () => ipcRenderer.invoke(CH.netLocalAddresses),
 
   getStatus: () => ipcRenderer.invoke(CH.status),

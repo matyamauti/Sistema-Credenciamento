@@ -1,3 +1,11 @@
+/**
+ * Portão do PIN das áreas restritas: Painel, Consulta e Configurações.
+ *
+ * O desbloqueio vale até a interface voltar à tela de cadastro — é o que
+ * permite ao notebook da Central atender como balcão sem deixar os números do
+ * evento e a correção de cadastros a um clique de distância.
+ */
+
 import { useRef, useState, type FormEvent } from 'react'
 
 import type { AppSettings } from '@shared/types'
@@ -5,15 +13,14 @@ import type { AppSettings } from '@shared/types'
 import { Button } from './Button'
 import { Modal } from './Modal'
 
-interface SettingsPinDialogProps {
+interface PinDialogProps {
+  /** Nome da área pedida, como aparece na aba. */
+  area: string
   onClose: () => void
   onUnlocked: (settings: AppSettings) => void
 }
 
-export function SettingsPinDialog({
-  onClose,
-  onUnlocked
-}: SettingsPinDialogProps): React.JSX.Element {
+export function PinDialog({ area, onClose, onUnlocked }: PinDialogProps): React.JSX.Element {
   const inputRef = useRef<HTMLInputElement>(null)
   const [pin, setPin] = useState('')
   const [error, setError] = useState('')
@@ -47,7 +54,7 @@ export function SettingsPinDialog({
 
   return (
     <Modal
-      title="Desbloquear Configurações"
+      title={`Desbloquear ${area}`}
       onClose={close}
       initialFocusRef={inputRef}
       footer={

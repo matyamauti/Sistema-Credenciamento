@@ -9,8 +9,7 @@
  * planilha.
  */
 
-import { LABEL_QR, printerOffsetXmm } from '@shared/label'
-import { fullName } from '@shared/normalize'
+import { LABEL_QR, labelName, printerOffsetXmm } from '@shared/label'
 import { toLocalIso } from '@shared/time'
 import type {
   AppSettings,
@@ -42,7 +41,7 @@ export class PrintService {
     const settings = this.deps.settings()
     return this.run(
       {
-        fullName: fullName(participant),
+        fullName: labelName(participant),
         company: participant.company,
         jobTitle: participant.jobTitle,
         phone: participant.phone,

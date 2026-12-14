@@ -1,9 +1,25 @@
 /** Helpers puros da etiqueta — testáveis sem navegador e sem impressora. */
 
-import { normalizePhone, squish } from './normalize'
+import { fullName, normalizePhone, squish } from './normalize'
 
 /** 1 px CSS = 1/96 pol. É a referência usada para casar layout e @page. */
 export const PX_PER_MM = 96 / 25.4
+/**
+ * Nome que vai para a etiqueta.
+ *
+ * O nome do crachá, quando a pessoa escolheu um na inscrição, vence o nome
+ * completo: "Beatriz Nunes" é como ela quer ser chamada, enquanto o cadastro
+ * guarda "Beatriz dos Santos Nunes" para a planilha e para a busca. Regra em
+ * um lugar só, para etiqueta, reimpressão e tela de confirmação concordarem.
+ */
+export function labelName(p: {
+  badgeName?: string
+  firstName: string
+  lastName: string
+}): string {
+  return squish(p.badgeName ?? '') || fullName(p)
+}
+
 export function printerOffsetXmm(printerName: string): number {
   // Compensa o deslocamento observado na etiqueta de 80 × 50 mm deste modelo.
   return /\b4BARCODE\s+3B-320B\b/i.test(printerName) ? -2.5 : 0

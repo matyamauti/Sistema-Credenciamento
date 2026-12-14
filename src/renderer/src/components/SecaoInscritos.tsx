@@ -6,14 +6,16 @@
  *
  * Ler e gravar são passos separados de propósito: a prévia mostra quais
  * colunas foram reconhecidas antes de qualquer coisa ir para o banco. Sem
- * isso, uma planilha com cabeçalho diferente importaria lixo em silêncio — e
- * o erro só apareceria no balcão, com fila esperando.
+ * isso, um arquivo com cabeçalho diferente importaria lixo em silêncio — e
+ * o erro só apareceria no balcão, com fila esperando. Vale em dobro para o
+ * PDF, em que as colunas são reconstruídas pela posição do texto na página.
  */
 
 import { useCallback, useEffect, useState, type DragEvent } from 'react'
 
 import {
   INVITEE_HEADERS,
+  type ImportMode,
   type ImportPreview,
   type InviteeField,
   type InviteeStatus
@@ -23,6 +25,8 @@ import { formatDateTimeBr } from '@shared/time'
 import { Button } from './Button'
 
 const ROTULO: Record<InviteeField, string> = {
+  ticketCode: 'Nº do ingresso',
+  badgeName: 'Nome para crachá',
   firstName: 'Nome',
   lastName: 'Sobrenome',
   email: 'E-mail',
@@ -75,14 +79,18 @@ export function SecaoInscritos(): React.JSX.Element | null {
     }
   }
 
-  const confirmar = async (): Promise<void> => {
+  const confirmar = async (modo: ImportMode, empresa: string): Promise<void> => {
     if (!previa) return
     setOcupado(true)
     try {
-      const resultado = await window.api.importInvitees(previa.file)
+      const resultado = await window.api.importInvitees(previa.file, modo, empresa)
       setPrevia(null)
+      const repetidos =
+        resultado.duplicates > 0 ? ` ${resultado.duplicates} já estavam na lista.` : ''
       setAviso(
-        `${resultado.imported} inscrito(s) carregados. Os balcões recebem a lista em até 15 segundos.`
+        `${resultado.imported} inscrito(s) ${modo === 'adicionar' ? 'adicionados' : 'carregados'}.` +
+          `${repetidos} A lista está com ${resultado.list.count}. ` +
+          'Os balcões recebem em até 15 segundos.'
       )
       await atualizar()
     } catch (e) {
@@ -109,7 +117,7 @@ export function SecaoInscritos(): React.JSX.Element | null {
     if (!arquivo) return
     const caminho = window.api.pathForDroppedFile(arquivo)
     if (!caminho) {
-      setErro('Não consegui ler o caminho do arquivo. Use o botão "Escolher planilha".')
+      setErro('Não consegui ler o caminho do arquivo. Use o botão "Escolher arquivo".')
       return
     }
     void lerArquivo(caminho)
@@ -124,7 +132,7 @@ export function SecaoInscritos(): React.JSX.Element | null {
         <div>
           <h2 className="text-sm font-semibold text-ink-800">Inscritos</h2>
           <p className="mt-1 text-sm text-ink-500">
-            Carregue aqui a planilha de quem já se inscreveu. Os balcões recebem a lista sozinhos
+            Carregue aqui a lista de quem já se inscreveu. Os balcões recebem a lista sozinhos
             e passam a sugerir os dados enquanto o operador digita o nome.
           </p>
         </div>
@@ -156,19 +164,25 @@ export function SecaoInscritos(): React.JSX.Element | null {
       >
         <p>
           {ocupado
-            ? 'Lendo a planilha…'
+            ? 'Lendo o arquivo…'
             : status.list
-              ? 'Arraste outra planilha para cá para substituir a lista.'
-              : 'Arraste a planilha para cá, ou use o botão abaixo.'}
+              ? 'Arraste outro arquivo para cá para substituir a lista.'
+              : 'Arraste a lista para cá, ou use o botão abaixo.'}
         </p>
         {status.list ? null : (
-          <p className="mt-1 text-xs text-ink-400">
-            Aceita <strong>.xlsx</strong> e <strong>.csv</strong>. Precisa ter ao menos as colunas
-            Nome e Sobrenome.
-          </p>
+          <>
+            <p className="mt-1 text-xs text-ink-400">
+              Aceita <strong>.xlsx</strong>, <strong>.csv</strong> e <strong>.pdf</strong>. Precisa
+              ter ao menos a coluna Nome — nome inteiro numa coluna só também serve.
+            </p>
+            <p className="mt-1 text-xs text-ink-400">
+              No PDF, vale tabela com linha de títulos ou uma pessoa por linha com o e-mail junto
+              — confira a prévia antes de confirmar.
+            </p>
+          </>
         )}
         <Button variant="secondary" disabled={ocupado} className="mt-3" onClick={() => void escolher()}>
-          Escolher planilha
+          Escolher arquivo
         </Button>
       </div>
 
@@ -184,7 +198,16 @@ export function SecaoInscritos(): React.JSX.Element | null {
         </p>
       ) : null}
 
-      {previa ? <Previa previa={previa} ocupado={ocupado} onConfirmar={confirmar} onCancelar={() => setPrevia(null)} /> : null}
+      {previa ? (
+        <Previa
+          key={previa.file}
+          previa={previa}
+          ocupado={ocupado}
+          listaAtual={status.list}
+          onConfirmar={confirmar}
+          onCancelar={() => setPrevia(null)}
+        />
+      ) : null}
     </section>
   )
 }
@@ -192,15 +215,20 @@ export function SecaoInscritos(): React.JSX.Element | null {
 function Previa({
   previa,
   ocupado,
+  listaAtual,
   onConfirmar,
   onCancelar
 }: {
   previa: ImportPreview
   ocupado: boolean
-  onConfirmar: () => Promise<void>
+  /** Lista já carregada, quando existe: é o que habilita somar em vez de trocar. */
+  listaAtual: InviteeStatus['list']
+  onConfirmar: (modo: ImportMode, empresa: string) => Promise<void>
   onCancelar: () => void
 }): React.JSX.Element {
   const campos = Object.keys(INVITEE_HEADERS) as InviteeField[]
+  const vazio = previa.validRows === 0
+  const [empresa, setEmpresa] = useState('')
 
   return (
     <div className="mt-4 rounded-xl border border-ink-200 bg-ink-50 p-4">
@@ -230,7 +258,31 @@ function Previa({
             Colunas ignoradas: {previa.ignoredColumns.join(', ')}
           </p>
         ) : null}
+        {previa.fullNameColumn ? (
+          <p className="mt-2 text-xs text-ink-600">
+            Não há coluna de sobrenome: a coluna “{previa.fullNameColumn}” traz o nome inteiro.
+            O primeiro nome vira <strong>Nome</strong> e o resto vira <strong>Sobrenome</strong> —
+            confira nos primeiros inscritos abaixo.
+          </p>
+        ) : null}
       </div>
+
+      {previa.matched.company ? null : (
+        <label className="mt-3 flex max-w-xs flex-col gap-1">
+          <span className="text-sm font-semibold text-ink-700">Empresa de todos (opcional)</span>
+          <input
+            value={empresa}
+            onChange={(event) => setEmpresa(event.target.value)}
+            placeholder="Ex.: Sicredi"
+            maxLength={80}
+            className="field-input"
+          />
+          <span className="text-xs text-ink-500">
+            O arquivo não tem coluna de empresa. O que você escrever aqui entra como empresa de
+            todos os inscritos deste arquivo; em branco, o campo fica para o balcão preencher.
+          </span>
+        </label>
+      )}
 
       {previa.sample.length > 0 ? (
         <div className="mt-3">
@@ -260,16 +312,46 @@ function Previa({
       ) : null}
 
       <div className="mt-4 flex flex-wrap gap-2">
-        <Button variant="primary" disabled={ocupado || previa.validRows === 0} onClick={() => void onConfirmar()}>
-          Carregar {previa.validRows} inscrito(s)
-        </Button>
+        {listaAtual ? (
+          <>
+            <Button
+              variant="primary"
+              disabled={ocupado || vazio}
+              onClick={() => void onConfirmar('adicionar', empresa)}
+            >
+              Adicionar à lista ({previa.validRows})
+            </Button>
+            <Button
+              variant="secondary"
+              disabled={ocupado || vazio}
+              onClick={() => void onConfirmar('substituir', empresa)}
+            >
+              Substituir a lista
+            </Button>
+          </>
+        ) : (
+          <Button
+            variant="primary"
+            disabled={ocupado || vazio}
+            onClick={() => void onConfirmar('substituir', empresa)}
+          >
+            Carregar {previa.validRows} inscrito(s)
+          </Button>
+        )}
         <Button variant="ghost" disabled={ocupado} onClick={onCancelar}>
           Cancelar
         </Button>
       </div>
 
       <p className="mt-2 text-xs text-ink-500">
-        Carregar substitui a lista anterior por inteiro. Isto não mexe em nenhum cadastro já feito.
+        {listaAtual ? (
+          <>
+            <strong>Adicionar</strong> soma aos {listaAtual.count} que já estão na lista — quem já
+            está não entra de novo. <strong>Substituir</strong> troca a lista inteira pelo que está
+            nesta prévia.{' '}
+          </>
+        ) : null}
+        Isto não mexe em nenhum cadastro já feito.
       </p>
     </div>
   )

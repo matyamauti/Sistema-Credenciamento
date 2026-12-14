@@ -7,7 +7,7 @@
  * é inofensivo. Isso é o que permite ao balcão retentar sem medo.
  */
 
-import type { ParticipantInput } from './types'
+import type { ParticipantExtras, ParticipantInput } from './types'
 
 export const SYNC_PROTOCOL_VERSION = 1
 
@@ -26,8 +26,13 @@ export const COUNTER_ACTIVE_MS = 45_000
 export const PAIRING_HEADER = 'x-credenciamento-codigo'
 export const COUNTER_HEADER = 'x-credenciamento-balcao'
 
-/** Um cadastro em trânsito. Espelha o que a Central grava. */
-export interface SyncRecord extends ParticipantInput {
+/**
+ * Um cadastro em trânsito. Espelha o que a Central grava.
+ *
+ * `ticketCode` e `badgeName` entraram depois e são opcionais de propósito:
+ * um lote que ficou pendente antes da atualização continua sendo aceito.
+ */
+export interface SyncRecord extends ParticipantInput, Partial<ParticipantExtras> {
   uuid: string
   requestToken: string
   createdAt: string
@@ -76,6 +81,8 @@ export interface InviteeListResponse {
     phone: string
     company: string
     jobTitle: string
+    ticketCode: string
+    badgeName: string
   }>
 }
 
@@ -96,6 +103,46 @@ export interface DiscoveredServer {
 /** `host:porta` a partir das partes, cuidando de IPv6. */
 export function formatAddress(host: string, port: number): string {
   return host.includes(':') ? `[${host}]:${port}` : `${host}:${port}`
+}
+
+/** O que o Node entrega por adaptador; só o que interessa aqui. */
+export interface InterfaceDeRede {
+  address: string
+  family: string
+  internal: boolean
+}
+
+/**
+ * Adaptadores que nunca levam a um balcão: máquina virtual (WSL, Hyper-V,
+ * VirtualBox, VMware, Docker), VPN, Bluetooth, túneis.
+ */
+const ADAPTADORES_VIRTUAIS = /vethernet|wsl|hyper-?v|virtualbox|vmware|docker|bluetooth|vpn|tap-|tun\d|loopback/i
+
+/**
+ * Endereços desta máquina que um balcão consegue mesmo alcançar.
+ *
+ * Um notebook de evento costuma ter meia dúzia de IPv4: o Wi-Fi — o único que
+ * serve —, o adaptador do WSL, a VPN do antivírus, o Bluetooth e as placas
+ * desconectadas com endereço `169.254.x` (APIPA, que significa "sem rede").
+ * Mostrar a lista crua faz o operador ditar o endereço errado para o balcão e
+ * perder o evento tentando entender por que não conecta. Entao: fora os
+ * virtuais, fora os APIPA, e sobra o que responde.
+ */
+export function enderecosParaBalcao(
+  interfaces: Record<string, InterfaceDeRede[] | undefined>,
+  port: number
+): string[] {
+  const enderecos: string[] = []
+  for (const [nome, lista] of Object.entries(interfaces)) {
+    if (ADAPTADORES_VIRTUAIS.test(nome)) continue
+    for (const net of lista ?? []) {
+      if (net.family !== 'IPv4' || net.internal) continue
+      // 169.254.x é adaptador sem rede: nunca responde a ninguém.
+      if (net.address.startsWith('169.254.')) continue
+      enderecos.push(formatAddress(net.address, port))
+    }
+  }
+  return enderecos
 }
 
 export interface ParsedAddress {

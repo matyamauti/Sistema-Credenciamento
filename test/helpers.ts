@@ -1,9 +1,10 @@
 import { spawn, type ChildProcess } from 'node:child_process'
-import { closeSync, mkdtempSync, openSync, rmSync } from 'node:fs'
+import { closeSync, mkdtempSync, openSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import ExcelJS from 'exceljs'
 
+import type { InviteeInput } from '@shared/invitees'
 import type { ParticipantInput } from '@shared/types'
 
 import { openDatabase } from '../src/main/db/index'
@@ -64,9 +65,90 @@ export function input(overrides: Partial<ParticipantInput> = {}): ParticipantInp
   }
 }
 
+/**
+ * Um inscrito da lista: os campos do formulário mais o que só a lista traz.
+ * Sem ingresso por padrão — é o caso de quem veio de um PDF de convidados.
+ */
+export function inscrito(overrides: Partial<InviteeInput> = {}): InviteeInput {
+  return { ...input(), ticketCode: '', badgeName: '', ...overrides }
+}
+
 export function token(): string {
   counter += 1
   return `tok-${counter}-${Date.now()}`
+}
+
+/** Uma célula de PDF: texto e onde ele começa na página. */
+export interface PdfCell {
+  x: number
+  text: string
+}
+
+export interface PdfLine {
+  /** Altura na página; no PDF o eixo y cresce para cima. */
+  y: number
+  cells: PdfCell[]
+}
+
+/**
+ * Escreve um PDF mínimo, de verdade, com o texto posicionado onde se pede.
+ *
+ * É assim que os testes do leitor de PDF exercitam o caminho inteiro — o
+ * pdfjs abre este arquivo como abriria o de um sistema de inscrição. Fonte
+ * Helvetica com WinAnsiEncoding: acento é um byte só, como na maioria das
+ * listas em português.
+ */
+export function writePdf(file: string, pages: PdfLine[][]): string {
+  const escapar = (texto: string): string => texto.replace(/([()\\])/g, '\\$1')
+
+  const conteudos = pages.map((linhas) =>
+    linhas
+      .flatMap(({ y, cells }) =>
+        cells.map(({ x, text }) => `BT /F1 10 Tf 1 0 0 1 ${x} ${y} Tm (${escapar(text)}) Tj ET`)
+      )
+      .join('\n')
+  )
+
+  // Objetos: 1 catálogo, 2 árvore de páginas, 3 fonte, depois página+conteúdo
+  // de cada folha, em pares.
+  const primeiraPagina = 4
+  const idsDePagina = pages.map((_, i) => primeiraPagina + i * 2)
+  const objetos: string[] = [
+    `<</Type/Catalog/Pages 2 0 R>>`,
+    `<</Type/Pages/Kids[${idsDePagina.map((id) => `${id} 0 R`).join(' ')}]/Count ${pages.length}>>`,
+    '<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>'
+  ]
+  conteudos.forEach((conteudo, i) => {
+    objetos.push(
+      `<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Resources<</Font<</F1 3 0 R>>>>` +
+        `/Contents ${(idsDePagina[i] as number) + 1} 0 R>>`
+    )
+    objetos.push(
+      `<</Length ${Buffer.byteLength(conteudo, 'latin1')}>>\nstream\n${conteudo}\nendstream`
+    )
+  })
+
+  let pdf = '%PDF-1.4\n'
+  const posicoes: number[] = []
+  objetos.forEach((corpo, i) => {
+    posicoes.push(Buffer.byteLength(pdf, 'latin1'))
+    pdf += `${i + 1} 0 obj\n${corpo}\nendobj\n`
+  })
+  const inicioXref = Buffer.byteLength(pdf, 'latin1')
+  pdf += `xref\n0 ${objetos.length + 1}\n0000000000 65535 f \n`
+  for (const posicao of posicoes) pdf += `${String(posicao).padStart(10, '0')} 00000 n \n`
+  pdf += `trailer\n<</Size ${objetos.length + 1}/Root 1 0 R>>\nstartxref\n${inicioXref}\n%%EOF\n`
+
+  writeFileSync(file, Buffer.from(pdf, 'latin1'))
+  return file
+}
+
+/** Uma linha de tabela: cada texto na coluna correspondente. */
+export function pdfRow(y: number, textos: string[], colunas: number[]): PdfLine {
+  return {
+    y,
+    cells: textos.map((text, i) => ({ x: colunas[i] as number, text }))
+  }
 }
 
 export interface SheetDump {

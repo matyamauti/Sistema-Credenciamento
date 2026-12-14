@@ -2,9 +2,10 @@
  * Painel ao vivo da Central.
  *
  * Mostra os cadastros chegando dos balcões, o total do evento e o estado de
- * cada balcão. Não atende fila: quem credencia são os balcões.
+ * cada balcão. A própria Central também atende pela aba Cadastro, então o que
+ * foi credenciado aqui tem cartão próprio — "Esta máquina" — ao lado deles.
  *
- * Clicar num balcão filtra a lista para ele; "Todos" volta à visão geral.
+ * Clicar num cartão filtra a lista; "Todos" volta à visão geral.
  */
 
 import { useCallback, useEffect, useState } from 'react'
@@ -47,9 +48,11 @@ const ESTADO: Record<CounterState, { rotulo: string; classe: string; selecionado
 
 interface PainelProps {
   status: AppStatus | null
+  /** Nome desta máquina, como os balcões a enxergam na rede. */
+  localName: string
 }
 
-export function Painel({ status }: PainelProps): React.JSX.Element {
+export function Painel({ status, localName }: PainelProps): React.JSX.Element {
   const [recentes, setRecentes] = useState<Participant[]>([])
   const [balcoes, setBalcoes] = useState<CounterStatus[]>([])
   const [servidor, setServidor] = useState<ServerState | null>(null)
@@ -81,7 +84,12 @@ export function Painel({ status }: PainelProps): React.JSX.Element {
   }, [atualizar, filtro, status?.totalRegistered])
 
   const ativos = balcoes.filter((b) => b.state === 'ativo').length
-  const totalFiltrado = filtro === TODOS ? (status?.totalRegistered ?? 0) : recentes.length
+  const totalFiltrado =
+    filtro === TODOS
+      ? (status?.totalRegistered ?? 0)
+      : filtro === null
+        ? (status?.registeredHere ?? 0)
+        : recentes.length
 
   // Cadastros com o mesmo e-mail em mais de um registro da lista exibida.
   const repetidos = new Set(
@@ -97,8 +105,9 @@ export function Painel({ status }: PainelProps): React.JSX.Element {
       .map(([email]) => email)
   )
 
+  const nomeDaMaquina = localName.trim() || 'esta máquina'
   const nomeDoFiltro =
-    filtro === TODOS ? 'todos os balcões' : filtro === null ? 'esta máquina' : filtro
+    filtro === TODOS ? 'todos os balcões' : filtro === null ? nomeDaMaquina : filtro
 
   return (
     <div className="flex h-full flex-col gap-4 p-6">
@@ -106,7 +115,8 @@ export function Painel({ status }: PainelProps): React.JSX.Element {
         <div>
           <h1 className="text-xl font-semibold text-white">Painel do evento</h1>
           <p className="mt-1 text-sm text-ink-300">
-            Os cadastros dos balcões aparecem aqui conforme chegam.
+            Os cadastros dos balcões aparecem aqui conforme chegam, junto com os
+            desta máquina.
           </p>
         </div>
         <Button variant="secondary" onClick={() => void atualizar(filtro)}>
@@ -137,32 +147,37 @@ export function Painel({ status }: PainelProps): React.JSX.Element {
       <section className="rounded-xl border border-ink-700 bg-white p-4">
         <h2 className="text-sm font-semibold text-ink-800">Balcões</h2>
 
-        {balcoes.length === 0 ? (
-          <p className="mt-2 text-sm text-ink-500">
-            Nenhum balcão conectado ainda.
-            {enderecos.length > 0 ? (
-              <>
-                {' '}
-                Nos balcões, informe o endereço desta máquina:{' '}
-                <strong className="font-mono">{enderecos.join(' ou ')}</strong>.
-              </>
-            ) : null}
-          </p>
-        ) : (
-          <ul className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-            <li>
-              <CartaoBalcao
-                titulo="Todos"
-                detalhe={`${balcoes.length} balcão(ões) · visão geral`}
-                valor={status?.totalRegistered ?? 0}
-                classe="border-ink-200 bg-ink-50 text-ink-800"
-                selecionado={filtro === TODOS}
-                anelSelecionado="ring-2 ring-brand-500"
-                onClick={() => setFiltro(TODOS)}
-              />
-            </li>
+        <ul className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+          <li>
+            <CartaoBalcao
+              titulo="Todos"
+              detalhe={`${balcoes.length} balcão(ões) · visão geral`}
+              valor={status?.totalRegistered ?? 0}
+              classe="border-ink-200 bg-ink-50 text-ink-800"
+              selecionado={filtro === TODOS}
+              anelSelecionado="ring-2 ring-brand-500"
+              onClick={() => setFiltro(TODOS)}
+            />
+          </li>
 
-            {balcoes.map((balcao) => {
+          {/*
+            Cadastros feitos na própria Central. Fica sempre visível, com ou
+            sem balcões na rede, porque é por aqui que a organização encontra
+            o que ela mesma credenciou.
+          */}
+          <li>
+            <CartaoBalcao
+              titulo={nomeDaMaquina}
+              detalhe="esta máquina · cadastrado aqui"
+              valor={status?.registeredHere ?? 0}
+              classe="border-sky-200 bg-sky-50 text-sky-900"
+              selecionado={filtro === null}
+              anelSelecionado="ring-2 ring-sky-600"
+              onClick={() => setFiltro(null)}
+            />
+          </li>
+
+          {balcoes.map((balcao) => {
               const visual = ESTADO[balcao.state]
               return (
                 // O botão de remover fica ao lado do cartão, não dentro dele:
@@ -191,17 +206,27 @@ export function Painel({ status }: PainelProps): React.JSX.Element {
                 </li>
               )
             })}
-          </ul>
-        )}
+        </ul>
+
+        {balcoes.length === 0 ? (
+          <p className="mt-3 text-sm text-ink-500">
+            Nenhum balcão conectado ainda.
+            {enderecos.length > 0 ? (
+              <>
+                {' '}
+                Nos balcões, informe o endereço desta máquina:{' '}
+                <strong className="font-mono">{enderecos.join(' ou ')}</strong>.
+              </>
+            ) : null}
+          </p>
+        ) : null}
       </section>
 
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm text-ink-300">
           Mostrando <strong className="text-white">{nomeDoFiltro}</strong> — {totalFiltrado}{' '}
           cadastro(s)
-          {filtro !== TODOS && recentes.length === LIMITE_LISTA
-            ? ` (últimos ${LIMITE_LISTA})`
-            : ''}
+          {recentes.length === LIMITE_LISTA ? ` (últimos ${LIMITE_LISTA})` : ''}
         </p>
         {filtro !== TODOS ? (
           <Button variant="ghost" onClick={() => setFiltro(TODOS)}>

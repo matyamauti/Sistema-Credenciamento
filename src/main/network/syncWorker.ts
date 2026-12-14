@@ -61,6 +61,8 @@ function toRecord(participant: Participant): SyncRecord {
     phone: participant.phone,
     company: participant.company,
     jobTitle: participant.jobTitle,
+    ticketCode: participant.ticketCode,
+    badgeName: participant.badgeName,
     createdAt: participant.createdAt,
     createdDay: participant.createdAt.slice(0, 10),
     updatedAt: participant.updatedAt

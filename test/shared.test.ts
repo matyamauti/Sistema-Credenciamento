@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
+import { CONTATO_PADRAO } from '@shared/contato'
+import { normalizarIngresso } from '@shared/ingresso'
+import { whatsappLabelUrl } from '@shared/label'
 import { formatPhoneBr, normalizePhone, searchKey, squish } from '@shared/normalize'
 import { localDay, toLocalIso } from '@shared/time'
 import { firstErrorField, validateParticipant } from '@shared/validate'
@@ -55,18 +58,34 @@ describe('validação do formulário', () => {
     expect(result.errors).toEqual({})
   })
 
-  it('exige os seis campos do cadastro', () => {
-    const result = validateParticipant(
-      input({ firstName: '', lastName: '  ', company: '  ', jobTitle: '', email: '', phone: '' })
-    )
+  it('exige só o nome', () => {
+    const result = validateParticipant(input({ firstName: '   ' }))
     expect(result.ok).toBe(false)
     expect(result.errors.firstName).toBe('Informe o nome')
-    expect(result.errors.lastName).toBe('Informe o sobrenome')
-    expect(result.errors.company).toBe('Informe a empresa')
-    expect(result.errors.jobTitle).toBe('Informe o cargo')
-    expect(result.errors.email).toBe('Informe o e-mail')
-    expect(result.errors.phone).toBe('Informe o telefone')
     expect(firstErrorField(result.errors)).toBe('firstName')
+  })
+
+  it('aceita cadastro só com o nome: a fila não para por campo em branco', () => {
+    const result = validateParticipant(
+      input({ lastName: '  ', email: '', phone: '', company: '  ', jobTitle: '' })
+    )
+    expect(result.ok).toBe(true)
+    expect(result.errors).toEqual({})
+  })
+
+  it('campo opcional preenchido continua tendo o formato conferido', () => {
+    // "Opcional" é pode ficar vazio, não aceita qualquer coisa.
+    expect(validateParticipant(input({ email: 'sem-arroba' })).ok).toBe(false)
+    expect(validateParticipant(input({ phone: '123' })).ok).toBe(false)
+  })
+
+  it('o contato padrão da organização passa na validação', () => {
+    const result = validateParticipant(
+      input({ email: CONTATO_PADRAO.email, phone: CONTATO_PADRAO.phone })
+    )
+    expect(result.ok).toBe(true)
+    // O telefone padrão precisa abrir conversa no QR da etiqueta.
+    expect(whatsappLabelUrl(CONTATO_PADRAO.phone)).toBe(`https://wa.me/55${CONTATO_PADRAO.phone}`)
   })
 
   it('recusa e-mail sem domínio', () => {
@@ -111,6 +130,30 @@ describe('validação do formulário', () => {
     expect(validateParticipant(input({ email: '  Maria@ACME.com.BR ' })).value.email).toBe(
       'maria@acme.com.br'
     )
+  })
+})
+
+describe('código do ingresso', () => {
+  it('ignora hífen, espaço e caixa — é o mesmo ingresso', () => {
+    expect(normalizarIngresso('V08Z-24-YPFJ')).toBe('V08Z24YPFJ')
+    expect(normalizarIngresso('  v08z 24 ypfj ')).toBe('V08Z24YPFJ')
+    expect(normalizarIngresso('V08Z24YPFJ')).toBe('V08Z24YPFJ')
+  })
+
+  it('extrai o código de uma URL, como um leitor de QR pode devolver', () => {
+    expect(normalizarIngresso('https://sympla.com.br/ingresso/V08Z-24-YPFJ')).toBe('V08Z24YPFJ')
+    expect(normalizarIngresso('https://sympla.com.br/ingresso/V08Z-24-YPFJ?utm=x')).toBe(
+      'V08Z24YPFJ'
+    )
+  })
+
+  it('devolve vazio para o que não é código', () => {
+    // Vazio nunca casa com ninguém — é o que impede uma tecla batida sem
+    // querer de credenciar a primeira pessoa da lista.
+    expect(normalizarIngresso('')).toBe('')
+    expect(normalizarIngresso('   ')).toBe('')
+    expect(normalizarIngresso('abc')).toBe('')
+    expect(normalizarIngresso('---')).toBe('')
   })
 })
 

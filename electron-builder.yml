@@ -19,6 +19,10 @@ files:
   - '!**/{.eslintrc,.prettierrc,tsconfig*.json,*.md}'
   # Binários pré-compilados de outras plataformas não vão para o notebook.
   - '!**/better-sqlite3/prebuilds/{darwin,linux,linuxmusl}-*'
+  # Do pdfjs só entra a build `legacy`, que é a que roda fora do navegador,
+  # com as fontes padrão e os CMaps de que a extração de texto precisa. O
+  # visualizador web e os decodificadores de imagem não são usados.
+  - '!**/pdfjs-dist/{build,web,image_decoders,types,wasm}/**'
 
 # Binarios nativos (better-sqlite3) precisam ficar fora do asar para serem carregados.
 asarUnpack:

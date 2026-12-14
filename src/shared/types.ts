@@ -11,7 +11,23 @@ export interface ParticipantInput {
 
 export type ParticipantField = keyof ParticipantInput
 
-export interface Participant extends ParticipantInput {
+/**
+ * Dados que vêm da lista de inscritos, não do teclado do operador.
+ *
+ * Ficam fora de `ParticipantInput` de propósito: não são campos do formulário,
+ * não são validados como tal, e nem todo cadastro tem — quem chega sem estar
+ * na lista é credenciado com os dois vazios, como sempre foi.
+ */
+export interface ParticipantExtras {
+  /** Nº do ingresso como veio no arquivo, para conferência e exportação. */
+  ticketCode: string
+  /** Nome escolhido pela pessoa para o crachá. Vence na etiqueta. */
+  badgeName: string
+}
+
+export const SEM_EXTRAS: ParticipantExtras = { ticketCode: '', badgeName: '' }
+
+export interface Participant extends ParticipantInput, ParticipantExtras {
   id: number
   uuid: string
   createdAt: string
@@ -60,13 +76,21 @@ export interface RegisterOptions {
   requestToken: string
   /** `true` quando o operador escolheu "Cadastrar mesmo assim". */
   force?: boolean
+  /** Ingresso e nome de crachá, quando a pessoa veio da lista de inscritos. */
+  extras?: ParticipantExtras
 }
+
+/**
+ * Por que o cadastro foi apontado como repetido. O ingresso é verificado
+ * primeiro: é identidade de verdade, enquanto o e-mail pode estar vazio.
+ */
+export type DuplicateReason = 'ingresso' | 'email'
 
 export type RegisterResult =
   | { kind: 'created'; participant: Participant }
   /** Mesmo requestToken reenviado: devolve o registro ja criado, sem duplicar. */
   | { kind: 'already-registered'; participant: Participant }
-  | { kind: 'duplicate'; existing: Participant }
+  | { kind: 'duplicate'; existing: Participant; reason: DuplicateReason }
   | { kind: 'invalid'; errors: FieldErrors }
 
 /** Progresso das etapas assincronas de um cadastro, enviado do main ao renderer. */
@@ -82,6 +106,11 @@ export interface AppStatus {
   unconfirmedPrints: number
   totalRegistered: number
   registeredToday: number
+  /**
+   * Cadastros feitos nesta máquina (origem própria, não recebidos pela rede).
+   * Na Central é o que separa o atendimento dela do que vem dos balcões.
+   */
+  registeredHere: number
   excelPath: string
   lastExcelError: string | null
   /** Estado da replicação com a Central (papel Balcão). */

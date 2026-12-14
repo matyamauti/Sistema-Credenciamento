@@ -241,6 +241,10 @@ export class CentralServer {
           uuid: record.uuid,
           requestToken: record.requestToken,
           value,
+          extras: {
+            ticketCode: record.ticketCode ?? '',
+            badgeName: record.badgeName ?? ''
+          },
           createdAt: record.createdAt,
           createdDay: record.createdDay || localDay(new Date(record.createdAt)),
           updatedAt: record.updatedAt ?? null,
@@ -283,8 +287,10 @@ export class CentralServer {
       return 'requestToken ausente'
     }
     if (!record.createdAt || typeof record.createdAt !== 'string') return 'createdAt ausente'
-    // Lotes pendentes de versões anteriores podem ter outros campos em branco.
-    const { ok, errors } = validateParticipant(record, ['firstName', 'lastName'])
+    // Só o nome: o balcão já imprimiu a etiqueta e entregou para a pessoa, então
+    // recusar aqui por campo em branco perderia um cadastro que já aconteceu no
+    // mundo real. Vale também para lotes pendentes de versões anteriores.
+    const { ok, errors } = validateParticipant(record, ['firstName'])
     if (!ok) return Object.values(errors).join('; ')
     return null
   }
@@ -326,6 +332,8 @@ function semId(invitee: Invitee): InviteeListResponse['invitees'][number] {
     email: invitee.email,
     phone: invitee.phone,
     company: invitee.company,
-    jobTitle: invitee.jobTitle
+    jobTitle: invitee.jobTitle,
+    ticketCode: invitee.ticketCode,
+    badgeName: invitee.badgeName
   }
 }

@@ -168,6 +168,33 @@ export const MIGRATIONS: Migration[] = [
         );
       `)
     }
+  },
+  {
+    version: 5,
+    name: 'ingresso-e-nome-do-cracha',
+    up(db) {
+      db.exec(`
+        -- Código do ingresso: identidade de verdade da pessoa no evento, bem
+        -- mais confiável que o e-mail (que pode vir vazio) ou o nome (que pode
+        -- repetir). Guardado como veio no arquivo e, ao lado, na forma
+        -- canônica usada para comparar — ver normalizarIngresso.
+        ALTER TABLE invitees ADD COLUMN ticket_code TEXT NOT NULL DEFAULT '';
+        ALTER TABLE invitees ADD COLUMN ticket_norm TEXT NOT NULL DEFAULT '';
+        -- Nome que a própria pessoa escolheu para o crachá na inscrição.
+        ALTER TABLE invitees ADD COLUMN badge_name  TEXT NOT NULL DEFAULT '';
+
+        CREATE INDEX idx_invitees_ticket ON invitees(ticket_norm);
+
+        ALTER TABLE participants ADD COLUMN ticket_code TEXT NOT NULL DEFAULT '';
+        ALTER TABLE participants ADD COLUMN ticket_norm TEXT NOT NULL DEFAULT '';
+        ALTER TABLE participants ADD COLUMN badge_name  TEXT NOT NULL DEFAULT '';
+
+        -- Índice comum, não UNIQUE: "Cadastrar mesmo assim" precisa continuar
+        -- podendo criar um segundo registro com o mesmo ingresso. A regra de
+        -- duplicidade mora no serviço de cadastro, onde o operador decide.
+        CREATE INDEX idx_participants_ticket ON participants(ticket_norm);
+      `)
+    }
   }
 ]
 

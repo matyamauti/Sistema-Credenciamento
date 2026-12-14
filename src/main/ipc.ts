@@ -8,7 +8,7 @@ import {
 } from 'electron'
 
 import { CH, type AppInfo, type SettingsUnlockResult, type ViewSettings } from '@shared/ipc'
-import { formatAddress, generatePairingCode } from '@shared/sync'
+import { enderecosParaBalcao, generatePairingCode } from '@shared/sync'
 import type { AppSettings, ParticipantInput, RegisterOptions } from '@shared/types'
 
 import type { AppCore } from './core'
@@ -43,9 +43,14 @@ export function registerIpc(core: AppCore, getWindow: () => BrowserWindow | null
     authorizedSender = null
   }
 
+  /**
+   * Portão único das áreas restritas. O desbloqueio vale por sessão: o PIN
+   * abre Painel, Consulta e Configurações e só fecha quando a interface volta
+   * à tela de cadastro (ou a janela navega).
+   */
   function requireSettingsAccess(event: IpcMainInvokeEvent): void {
     if (!isMainWindow(event) || event.sender !== authorizedSender) {
-      throw new Error('Desbloqueie as Configurações com o PIN.')
+      throw new Error('Desbloqueie esta área com o PIN.')
     }
   }
 
@@ -61,7 +66,9 @@ export function registerIpc(core: AppCore, getWindow: () => BrowserWindow | null
 
   ipcMain.handle(CH.viewSettings, (): ViewSettings => {
     const { role, eventName, scrimOpacity } = core.settings()
-    return { role, eventName, scrimOpacity }
+    // `core.counterName` já aplica o nome do notebook quando ninguém batizou
+    // a máquina: o painel nunca mostra um cartão sem nome.
+    return { role, counterName: core.counterName, eventName, scrimOpacity }
   })
 
   ipcMain.handle(CH.settingsUnlock, (event, pin: unknown): SettingsUnlockResult => {
@@ -111,14 +118,13 @@ export function registerIpc(core: AppCore, getWindow: () => BrowserWindow | null
     }
   )
 
-  ipcMain.handle(CH.update, (_event, id: number, input: ParticipantInput) =>
-    core.updateParticipantData(id, input)
+  // Corrigir e remover são operações da Consulta, que fica atrás do PIN: o
+  // gate no processo principal é o que torna o pedido da interface real.
+  handleSettings(CH.update, (_event, id: number, input: ParticipantInput, badgeName: unknown) =>
+    core.updateParticipantData(id, input, typeof badgeName === 'string' ? badgeName : undefined)
   )
 
-  ipcMain.handle(CH.removeParticipant, (event, id: number) => {
-    if (!isMainWindow(event)) throw new Error('Abra a Consulta na janela principal.')
-    return core.removeParticipant(id)
-  })
+  handleSettings(CH.removeParticipant, (_event, id: number) => core.removeParticipant(id))
 
   ipcMain.handle(CH.search, (_event, query: string) =>
     participantsRepo.search(core.db, query ?? '')
@@ -263,17 +269,27 @@ export function registerIpc(core: AppCore, getWindow: () => BrowserWindow | null
   ipcMain.handle(CH.inviteesChoose, async () => {
     const window = getWindow()
     const result = await dialog.showOpenDialog(window ?? undefined!, {
-      title: 'Escolher a planilha de inscritos',
-      buttonLabel: 'Ler planilha',
+      title: 'Escolher a lista de inscritos',
+      buttonLabel: 'Ler lista',
       properties: ['openFile'],
-      filters: [{ name: 'Planilhas', extensions: ['xlsx', 'xlsm', 'csv'] }]
+      filters: [
+        { name: 'Listas de inscritos', extensions: ['xlsx', 'xlsm', 'csv', 'pdf'] },
+        { name: 'Planilhas', extensions: ['xlsx', 'xlsm', 'csv'] },
+        { name: 'PDF', extensions: ['pdf'] }
+      ]
     })
     const escolhido = result.filePaths[0]
     if (result.canceled || !escolhido) return null
     return core.previewInviteeFile(escolhido)
   })
 
-  ipcMain.handle(CH.inviteesImport, (_event, file: string) => core.importInviteeFile(file))
+  ipcMain.handle(CH.inviteesImport, (_event, file: string, modo: unknown, empresa: unknown) =>
+    core.importInviteeFile(
+      file,
+      modo === 'adicionar' ? 'adicionar' : 'substituir',
+      typeof empresa === 'string' ? empresa : ''
+    )
+  )
 
   ipcMain.handle(CH.inviteesClear, () => {
     core.clearInvitees()
@@ -282,19 +298,13 @@ export function registerIpc(core: AppCore, getWindow: () => BrowserWindow | null
 
   ipcMain.handle(CH.inviteesSearch, (_event, term: string) => core.searchInvitees(term))
 
+  ipcMain.handle(CH.inviteesByTicket, (_event, codigo: string) => core.inviteeByTicket(codigo))
+
   // Endereços desta máquina, para ditar ao operador do balcão quando a
   // descoberta automática não funcionar na rede do local.
-  ipcMain.handle(CH.netLocalAddresses, () => {
-    const porta = core.settings().serverPort
-    const enderecos: string[] = []
-    for (const interfaces of Object.values(networkInterfaces())) {
-      for (const net of interfaces ?? []) {
-        if (net.family !== 'IPv4' || net.internal) continue
-        enderecos.push(formatAddress(net.address, porta))
-      }
-    }
-    return enderecos
-  })
+  ipcMain.handle(CH.netLocalAddresses, () =>
+    enderecosParaBalcao(networkInterfaces(), core.settings().serverPort)
+  )
 
   ipcMain.handle(CH.status, () => core.status())
 

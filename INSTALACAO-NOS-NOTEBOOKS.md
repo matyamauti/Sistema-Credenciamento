@@ -83,8 +83,8 @@ escolhida e os ajustes de rede — eles ficam fora da pasta de instalação.
 1. Em **Configurações**, confira o **Nome do evento** e o papel da estação em **Rede do evento**.
 2. Selecione a impressora térmica e **imprima uma etiqueta de teste**. Confira no papel a escala e
    as margens.
-3. Num Balcão, confirme que aparecem **Cadastro**, **Consulta** e **Configurações**.
-   Na Central, **Painel**, **Consulta** e **Configurações**.
+3. Num Balcão, confirme que aparecem **Cadastro** e **Configurações**. Na Central,
+   **Cadastro**, **Painel**, **Consulta** e **Configurações** — as três últimas pedem o PIN.
 
 Se for usar a rede do evento, o [guia do operador](GUIA-DO-OPERADOR.md) traz a montagem da
 Central e dos balcões, o atendimento e a exportação da planilha.

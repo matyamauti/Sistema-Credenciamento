@@ -1,10 +1,12 @@
+import { join } from 'node:path'
+import Database from 'better-sqlite3'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { toLocalIso } from '@shared/time'
 
 import { loadSettings, saveSettings } from '../src/main/config'
 import { openDatabase } from '../src/main/db/index'
-import { LATEST_VERSION, currentVersion } from '../src/main/db/migrations'
+import { LATEST_VERSION, MIGRATIONS, currentVersion } from '../src/main/db/migrations'
 import * as outbox from '../src/main/db/repositories/outbox'
 import * as printJobs from '../src/main/db/repositories/printJobs'
 import * as participantsRepo from '../src/main/db/repositories/participants'
@@ -41,6 +43,44 @@ describe('migrações', () => {
     const reopened = openDatabase(env.dbFile, { backupDir: env.backupDir })
     expect(participantsRepo.countActive(reopened.db)).toBe(1)
     reopened.db.close()
+  })
+
+  it('atualiza um banco de versão anterior sem perder cadastro', () => {
+    // O notebook do evento é atualizado instalando por cima, e a migração roda
+    // sobre o banco que já tem os cadastros do dia. Aqui o banco antigo é
+    // montado de verdade — só as migrações daquela época — e é por isso que
+    // este teste pega uma coluna nova esquecida em algum INSERT.
+    const antigo = join(env.dir, 'versao-anterior.db')
+    const anterior = LATEST_VERSION - 1
+    const cru = new Database(antigo)
+    for (const migration of MIGRATIONS.filter((m) => m.version <= anterior)) {
+      migration.up(cru)
+      cru.pragma(`user_version = ${migration.version}`)
+    }
+    cru
+      .prepare(
+        `INSERT INTO participants
+           (uuid, request_token, first_name, last_name, email, phone, company,
+            job_title, email_norm, search_norm, created_at, created_day)
+         VALUES ('uuid-antigo', 'tok-antigo', 'Ana', 'Lima', 'ana@acme.com.br',
+                 '11987654321', 'Acme', 'Gerente', 'ana@acme.com.br', 'ana lima',
+                 '2026-12-10T09:00:00-03:00', '2026-12-10')`
+      )
+      .run()
+    cru.close()
+
+    const reopened = openDatabase(antigo, { backupDir: env.backupDir })
+    try {
+      expect(currentVersion(reopened.db)).toBe(LATEST_VERSION)
+      expect(participantsRepo.countActive(reopened.db)).toBe(1)
+      // Quem já estava cadastrado fica sem ingresso — vazio, não quebrado.
+      const ana = participantsRepo.findByUuid(reopened.db, 'uuid-antigo')
+      expect(ana?.firstName).toBe('Ana')
+      expect(ana?.ticketCode).toBe('')
+      expect(ana?.badgeName).toBe('')
+    } finally {
+      reopened.db.close()
+    }
   })
 
   it('usa WAL', () => {

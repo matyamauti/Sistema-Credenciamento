@@ -9,8 +9,14 @@
 
 import { randomUUID } from 'node:crypto'
 
+import { normalizarIngresso } from '@shared/ingresso'
 import { localDay, toLocalIso } from '@shared/time'
-import type { ParticipantInput, RegisterOptions, RegisterResult } from '@shared/types'
+import {
+  SEM_EXTRAS,
+  type ParticipantInput,
+  type RegisterOptions,
+  type RegisterResult
+} from '@shared/types'
 import { validateParticipant } from '@shared/validate'
 
 import * as outbox from '../db/repositories/outbox'
@@ -38,9 +44,16 @@ export function register(
   const { ok, errors, value } = validateParticipant(input)
   if (!ok) return { kind: 'invalid', errors }
 
+  const extras = options.extras ?? SEM_EXTRAS
+
   if (!options.force) {
+    // O ingresso vem primeiro: é identidade de verdade, enquanto o e-mail pode
+    // estar vazio — e nesse caso `findByEmail` não detectaria nada.
+    const mesmoIngresso = participantsRepo.findByTicket(db, normalizarIngresso(extras.ticketCode))
+    if (mesmoIngresso) return { kind: 'duplicate', existing: mesmoIngresso, reason: 'ingresso' }
+
     const existing = participantsRepo.findByEmail(db, value.email)
-    if (existing) return { kind: 'duplicate', existing }
+    if (existing) return { kind: 'duplicate', existing, reason: 'email' }
   }
 
   const uuid = randomUUID()
@@ -52,6 +65,7 @@ export function register(
       uuid,
       requestToken: token,
       value,
+      extras,
       createdAt,
       createdDay
     })
@@ -89,7 +103,9 @@ export function updateParticipant(
   id: number,
   input: ParticipantInput,
   at: Date = new Date(),
-  replicate = false
+  replicate = false,
+  /** Nome do crachá; omitir mantém o que já estava gravado. */
+  badgeName?: string
 ): RegisterResult {
   const current = participantsRepo.findById(db, id)
   if (!current) {
@@ -101,7 +117,7 @@ export function updateParticipant(
 
   const updatedAt = toLocalIso(at)
   const apply = db.transaction(() => {
-    participantsRepo.update(db, id, value, updatedAt)
+    participantsRepo.update(db, id, value, badgeName ?? current.badgeName, updatedAt)
     outbox.enqueue(db, current.uuid, 'update', updatedAt)
     // Mesmo uuid: o envio leva o estado atual e a Central reescreve a linha.
     if (replicate) syncOutbox.enqueue(db, current.uuid, updatedAt)

@@ -4,7 +4,7 @@ import type { ViewSettings } from '@shared/ipc'
 import type { AppSettings, AppStatus } from '@shared/types'
 
 import eventIcon from './assets/favicon.png'
-import { SettingsPinDialog } from './components/SettingsPinDialog'
+import { PinDialog } from './components/PinDialog'
 import { Configuracoes } from './screens/Configuracoes'
 import { Consulta } from './screens/Consulta'
 import { Credenciamento } from './screens/Credenciamento'
@@ -16,19 +16,25 @@ interface Tab {
   id: Screen
   label: string
   hint: string
+  /**
+   * Área da organização: exige o PIN. Cadastro é a única tela livre, porque é
+   * a que fica aberta diante da fila — inclusive na Central, que também atende.
+   */
+  restricted?: boolean
 }
 
-const CONFIG_TAB: Tab = { id: 'config', label: 'Configurações', hint: 'Ctrl+3' }
+const CADASTRO_TAB: Tab = { id: 'cadastro', label: 'Cadastro', hint: 'Ctrl+1' }
 
 const BALCAO_TABS: Tab[] = [
-  { id: 'cadastro', label: 'Cadastro', hint: 'Ctrl+1' },
-  CONFIG_TAB
+  CADASTRO_TAB,
+  { id: 'config', label: 'Configurações', hint: 'Ctrl+3', restricted: true }
 ]
 
 const CENTRAL_TABS: Tab[] = [
-  { id: 'painel', label: 'Painel', hint: 'Ctrl+1' },
-  { id: 'consulta', label: 'Consulta', hint: 'Ctrl+2' },
-  CONFIG_TAB
+  CADASTRO_TAB,
+  { id: 'painel', label: 'Painel', hint: 'Ctrl+2', restricted: true },
+  { id: 'consulta', label: 'Consulta', hint: 'Ctrl+3', restricted: true },
+  { id: 'config', label: 'Configurações', hint: 'Ctrl+4', restricted: true }
 ]
 
 export function App(): React.JSX.Element {
@@ -37,8 +43,10 @@ export function App(): React.JSX.Element {
   const [viewSettings, setViewSettings] = useState<ViewSettings | null>(null)
   const [settings, setSettings] = useState<AppSettings | null>(null)
   const [backgroundUrl, setBackgroundUrl] = useState<string | null>(null)
-  const [pinOpen, setPinOpen] = useState(false)
-  const configButton = useRef<HTMLButtonElement>(null)
+  /** Tela pedida enquanto o PIN está na tela; `null` = nenhum pedido aberto. */
+  const [pinTarget, setPinTarget] = useState<Screen | null>(null)
+  const [unlocked, setUnlocked] = useState(false)
+  const tabButtons = useRef<Partial<Record<Screen, HTMLButtonElement | null>>>({})
 
   const refreshView = useCallback(async () => {
     const [next, url] = await Promise.all([window.api.getViewSettings(), window.api.backgroundUrl()])
@@ -59,22 +67,34 @@ export function App(): React.JSX.Element {
 
   const isCentral = viewSettings?.role === 'central'
   const tabs = isCentral ? CENTRAL_TABS : BALCAO_TABS
-  const screen = tabs.some((tab) => tab.id === selectedScreen)
-    ? selectedScreen
-    : isCentral ? 'painel' : 'cadastro'
+  const screen = tabs.some((tab) => tab.id === selectedScreen) ? selectedScreen : 'cadastro'
+  const pinOpen = pinTarget !== null
 
-  const navigate = useCallback((next: Screen) => {
-    if (next === screen || pinOpen) return
-    if (next === 'config') {
-      setPinOpen(true)
-      return
-    }
-    if (screen === 'config') {
-      setSettings(null)
-      void window.api.lockSettings()
-    }
-    setScreen(next)
-  }, [pinOpen, screen])
+  /**
+   * Volta a trancar as áreas restritas. Acontece ao retornar ao cadastro: o
+   * notebook fica pronto para o próximo participante sem deixar o painel, a
+   * consulta e as configurações abertos para quem senta na frente dele.
+   */
+  const lock = useCallback(() => {
+    setUnlocked(false)
+    setSettings(null)
+    void window.api.lockSettings()
+  }, [])
+
+  const navigate = useCallback(
+    (next: Screen) => {
+      if (next === screen || pinOpen) return
+      const tab = tabs.find(({ id }) => id === next)
+      if (!tab) return
+      if (tab.restricted && !unlocked) {
+        setPinTarget(next)
+        return
+      }
+      if (!tab.restricted) lock()
+      setScreen(next)
+    },
+    [lock, pinOpen, screen, tabs, unlocked]
+  )
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -93,6 +113,7 @@ export function App(): React.JSX.Element {
   const attention =
     (status?.excelPending ?? 0) + (status?.unconfirmedPrints ?? 0) + syncAttention
   const eventName = viewSettings?.eventName.trim() || 'EmpreendaSim'
+  const pinArea = tabs.find(({ id }) => id === pinTarget)?.label ?? 'Configurações'
 
   return (
     <div className="app-shell">
@@ -106,7 +127,9 @@ export function App(): React.JSX.Element {
             {tabs.map((tab) => (
               <button
                 key={tab.id}
-                ref={tab.id === 'config' ? configButton : undefined}
+                ref={(element) => {
+                  tabButtons.current[tab.id] = element
+                }}
                 type="button"
                 onClick={() => navigate(tab.id)}
                 title={`${tab.label} (${tab.hint})`}
@@ -139,7 +162,9 @@ export function App(): React.JSX.Element {
           />
         ) : null}
 
-        {screen === 'painel' ? <Painel status={status} /> : null}
+        {screen === 'painel' ? (
+          <Painel status={status} localName={viewSettings?.counterName ?? ''} />
+        ) : null}
 
         {screen === 'consulta' ? <Consulta /> : null}
 
@@ -151,16 +176,19 @@ export function App(): React.JSX.Element {
           />
         ) : null}
       </main>
-      {pinOpen ? (
-        <SettingsPinDialog
+      {pinTarget ? (
+        <PinDialog
+          area={pinArea}
           onClose={() => {
-            setPinOpen(false)
-            requestAnimationFrame(() => configButton.current?.focus())
+            const alvo = pinTarget
+            setPinTarget(null)
+            requestAnimationFrame(() => tabButtons.current[alvo]?.focus())
           }}
           onUnlocked={(unlockedSettings) => {
             setSettings(unlockedSettings)
-            setScreen('config')
-            setPinOpen(false)
+            setUnlocked(true)
+            setScreen(pinTarget)
+            setPinTarget(null)
           }}
         />
       ) : null}

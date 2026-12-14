@@ -8,7 +8,9 @@
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
+import { enderecosParaBalcao } from '@shared/sync'
 import { toLocalIso } from '@shared/time'
+import type { ParticipantExtras } from '@shared/types'
 
 import * as countersRepo from '../src/main/db/repositories/counters'
 import * as participantsRepo from '../src/main/db/repositories/participants'
@@ -40,8 +42,14 @@ function novoWorker(env: TestEnv, nome: string, codigo = CODIGO): SyncWorker {
 }
 
 /** Cadastra no balcão já enfileirando a replicação. */
-function cadastrar(env: TestEnv, overrides = {}): string {
-  const result = register(env.db, input(overrides), { requestToken: token() }, new Date(), true)
+function cadastrar(env: TestEnv, overrides = {}, extras?: ParticipantExtras): string {
+  const result = register(
+    env.db,
+    input(overrides),
+    { requestToken: token(), ...(extras ? { extras } : {}) },
+    new Date(),
+    true
+  )
   if (result.kind !== 'created') throw new Error(`esperado created, veio ${result.kind}`)
   return result.participant.uuid
 }
@@ -118,6 +126,27 @@ describe('replicação normal', () => {
     }
     expect(participantsRepo.findByUuid(central.db, uuid)?.phone).toBe('011998877665')
   })
+
+  it('o ingresso e o nome do crachá chegam à Central', async () => {
+    // A Central precisa deles para a planilha consolidada e para saber que
+    // aquele ingresso já foi usado, mesmo tendo sido lido em outro balcão.
+    const uuid = cadastrar(
+      balcao,
+      {},
+      { ticketCode: 'V08Z-24-YPFJ', badgeName: 'Beatriz Nunes' }
+    )
+    const worker = novoWorker(balcao, 'Balcão 1')
+    try {
+      await worker.drain()
+    } finally {
+      worker.stop()
+    }
+
+    const naCentral = participantsRepo.findByUuid(central.db, uuid)
+    expect(naCentral?.ticketCode).toBe('V08Z-24-YPFJ')
+    expect(naCentral?.badgeName).toBe('Beatriz Nunes')
+    expect(participantsRepo.findByTicket(central.db, 'V08Z24YPFJ')?.uuid).toBe(uuid)
+  })
 })
 
 describe('idempotência', () => {
@@ -190,6 +219,102 @@ describe('idempotência', () => {
       excel.stop()
     }
     expect(participantsRepo.countActive(central.db)).toBe(1)
+  })
+})
+
+/**
+ * A Central do evento também atende pela aba Cadastro. O que ela credencia é
+ * dela: fica como origem própria, entra na planilha consolidada e continua lá
+ * quando os balcões reenviam, somem do painel ou mudam de nome.
+ */
+describe('Central que também atende', () => {
+  /** Cadastro feito na própria Central: sem fila de replicação. */
+  function cadastrarNaCentral(overrides = {}): string {
+    const result = register(central.db, input(overrides), { requestToken: token() }, new Date(), false)
+    if (result.kind !== 'created') throw new Error(`esperado created, veio ${result.kind}`)
+    return result.participant.uuid
+  }
+
+  async function receberDoBalcao(nome = 'Balcão 1'): Promise<void> {
+    const worker = novoWorker(balcao, nome)
+    try {
+      await worker.drain()
+    } finally {
+      worker.stop()
+    }
+  }
+
+  it('separa o que foi cadastrado aqui do que vem dos balcões', async () => {
+    const daCentral = cadastrarNaCentral({ firstName: 'Clara' })
+    cadastrar(balcao, { firstName: 'Bento' })
+    await receberDoBalcao()
+
+    expect(participantsRepo.countActive(central.db)).toBe(2)
+    expect(participantsRepo.countFromHere(central.db)).toBe(1)
+
+    // O filtro do painel: `null` é esta máquina, o nome é o balcão.
+    const aqui = participantsRepo.recent(central.db, 10, null)
+    expect(aqui).toHaveLength(1)
+    expect(aqui[0]?.uuid).toBe(daCentral)
+    expect(aqui[0]?.origin).toBeNull()
+    expect(participantsRepo.recent(central.db, 10, 'Balcão 1')).toHaveLength(1)
+
+    // O cartão do balcão conta só o que ele enviou.
+    expect(countersRepo.list(central.db)[0]).toMatchObject({ name: 'Balcão 1', received: 1 })
+  })
+
+  it('o cadastro feito aqui não entra na fila de envio', () => {
+    cadastrarNaCentral()
+    expect(syncOutbox.countPending(central.db)).toBe(0)
+  })
+
+  it('o atendimento da Central entra na planilha consolidada', async () => {
+    const daCentral = cadastrarNaCentral({ firstName: 'Clara' })
+    const doBalcao = cadastrar(balcao, { firstName: 'Bento' })
+    await receberDoBalcao()
+
+    const excel = new ExcelSyncWorker({
+      db: central.db,
+      excelPath: () => central.excelFile,
+      backupDir: () => central.backupDir,
+      logger: silentLogger
+    })
+    try {
+      await excel.drain()
+    } finally {
+      excel.stop()
+    }
+
+    const planilha = await readSheet(central.excelFile)
+    expect(planilha.rows.map((linha) => linha.uuid).sort()).toEqual([daCentral, doBalcao].sort())
+  })
+
+  it('os cadastros da Central sobrevivem a reenvios e à remoção do balcão', async () => {
+    const daCentral = cadastrarNaCentral({ firstName: 'Clara' })
+    cadastrar(balcao)
+    await receberDoBalcao()
+
+    // Reenvio do lote inteiro: a ingestão é idempotente e não toca em quem foi
+    // cadastrado aqui.
+    syncOutbox.enqueueAllActive(balcao.db, toLocalIso(new Date()))
+    await receberDoBalcao()
+    expect(participantsRepo.countFromHere(central.db)).toBe(1)
+
+    // Tirar o balcão do painel também não leva ninguém embora.
+    expect(countersRepo.forget(central.db, 'Balcão 1')).toBe(true)
+    expect(participantsRepo.countFromHere(central.db)).toBe(1)
+    expect(participantsRepo.findByUuid(central.db, daCentral)).not.toBeNull()
+    expect(participantsRepo.countActive(central.db)).toBe(2)
+  })
+
+  it('um balcão com o mesmo nome da Central não absorve o que foi cadastrado aqui', async () => {
+    const daCentral = cadastrarNaCentral({ firstName: 'Clara' })
+    cadastrar(balcao, { firstName: 'Bento' })
+    await receberDoBalcao('Central de Teste')
+
+    expect(participantsRepo.countFromHere(central.db)).toBe(1)
+    expect(participantsRepo.recent(central.db, 10, null)[0]?.uuid).toBe(daCentral)
+    expect(participantsRepo.recent(central.db, 10, 'Central de Teste')).toHaveLength(1)
   })
 })
 
@@ -419,5 +544,48 @@ describe('protocolo', () => {
   it('endpoint desconhecido devolve 404', async () => {
     const resposta = await fetch(`http://127.0.0.1:${porta}/api/outra-coisa`)
     expect(resposta.status).toBe(404)
+  })
+})
+
+/**
+ * O endereço que a Central mostra é ditado por telefone para quem está no
+ * balcão. Um notebook de evento tem meia dúzia de IPv4 e só um funciona:
+ * mostrar os outros faz o operador perder o dia tentando conectar.
+ */
+describe('endereço que a Central mostra', () => {
+  const PORTA = 45777
+
+  it('deixa só o que um balcão consegue alcançar', () => {
+    const interfaces = {
+      'Wi-Fi': [{ address: '192.168.148.114', family: 'IPv4', internal: false }],
+      Ethernet: [{ address: '10.0.0.5', family: 'IPv4', internal: false }],
+      'vEthernet (WSL (Hyper-V firewall))': [
+        { address: '172.22.128.1', family: 'IPv4', internal: false }
+      ],
+      'McAfee VPN': [{ address: '169.254.124.200', family: 'IPv4', internal: false }],
+      'Conexão de Rede Bluetooth': [
+        { address: '169.254.231.11', family: 'IPv4', internal: false }
+      ],
+      // Placa ligada mas sem rede: o Windows inventa um 169.254.
+      'Conexão Local* 2': [{ address: '169.254.143.62', family: 'IPv4', internal: false }],
+      'Loopback Pseudo-Interface 1': [
+        { address: '127.0.0.1', family: 'IPv4', internal: true }
+      ],
+      'Wi-Fi (IPv6)': [{ address: 'fe80::1', family: 'IPv6', internal: false }]
+    }
+
+    expect(enderecosParaBalcao(interfaces, PORTA)).toEqual([
+      '192.168.148.114:45777',
+      '10.0.0.5:45777'
+    ])
+  })
+
+  it('sem rede nenhuma, não inventa endereço', () => {
+    const interfaces = {
+      'Conexão Local* 1': [{ address: '169.254.215.148', family: 'IPv4', internal: false }],
+      'vEthernet (WSL)': [{ address: '172.22.128.1', family: 'IPv4', internal: false }]
+    }
+
+    expect(enderecosParaBalcao(interfaces, PORTA)).toEqual([])
   })
 })

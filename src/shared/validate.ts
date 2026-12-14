@@ -4,7 +4,7 @@
  */
 
 import { normalizeInput } from './normalize'
-import type { FieldErrors, ParticipantInput } from './types'
+import type { FieldErrors, ParticipantField, ParticipantInput } from './types'
 
 export const MAX_LENGTHS: Record<keyof ParticipantInput, number> = {
   firstName: 60,
@@ -24,19 +24,20 @@ export const FIELD_LABELS: Record<keyof ParticipantInput, string> = {
   jobTitle: 'Cargo'
 }
 
-/** Campos obrigatórios para concluir o cadastro. */
-export const REQUIRED_FIELDS = [
-  'firstName',
-  'lastName',
-  'email',
-  'phone',
-  'company',
-  'jobTitle'
-] as const
+/**
+ * Campos obrigatórios para concluir o cadastro: só o nome.
+ *
+ * A fila do evento não pode parar porque alguém não tem e-mail, não quer dar o
+ * telefone ou não sabe dizer o cargo. O nome é o único que resta obrigatório
+ * porque sem ele não há etiqueta para entregar nem como achar a pessoa na
+ * consulta depois.
+ *
+ * Campo opcional preenchido continua tendo o formato conferido abaixo:
+ * "opcional" é pode ficar vazio, não aceita qualquer coisa.
+ */
+export const REQUIRED_FIELDS: readonly ParticipantField[] = ['firstName']
 
-type RequiredField = (typeof REQUIRED_FIELDS)[number]
-
-const REQUIRED_MESSAGES: Record<RequiredField, string> = {
+const REQUIRED_MESSAGES: Record<ParticipantField, string> = {
   firstName: 'Informe o nome',
   lastName: 'Informe o sobrenome',
   email: 'Informe o e-mail',
@@ -64,7 +65,7 @@ export interface ValidationResult {
 
 export function validateParticipant(
   input: ParticipantInput,
-  requiredFields: readonly RequiredField[] = REQUIRED_FIELDS
+  requiredFields: readonly ParticipantField[] = REQUIRED_FIELDS
 ): ValidationResult {
   const value = normalizeInput(input)
   const errors: FieldErrors = {}

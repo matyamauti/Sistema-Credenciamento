@@ -19,7 +19,14 @@ import type {
   SyncStatus
 } from './types'
 import type { DiscoveredServer } from './sync'
-import type { ImportPreview, ImportResult, Invitee, InviteeStatus } from './invitees'
+import type {
+  ImportMode,
+  ImportPreview,
+  ImportResult,
+  BuscaPorIngresso,
+  Invitee,
+  InviteeStatus
+} from './invitees'
 
 /** Estado do servidor da Central, para a tela de configurações. */
 export interface ServerState {
@@ -28,7 +35,14 @@ export interface ServerState {
   error: string | null
 }
 
-export type ViewSettings = Pick<AppSettings, 'role' | 'eventName' | 'scrimOpacity'>
+/**
+ * O que a interface precisa saber sem o PIN: papel, nome desta máquina (para
+ * identificar o que foi cadastrado aqui) e a aparência da tela de cadastro.
+ */
+export type ViewSettings = Pick<
+  AppSettings,
+  'role' | 'counterName' | 'eventName' | 'scrimOpacity'
+>
 
 export type SettingsUnlockResult =
   | { ok: true; settings: AppSettings }
@@ -83,6 +97,7 @@ export const CH = {
   inviteesChoose: 'invitees:choose',
   inviteesClear: 'invitees:clear',
   inviteesSearch: 'invitees:search',
+  inviteesByTicket: 'invitees:byTicket',
   netLocalAddresses: 'net:local-addresses',
 
   status: 'app:status',
@@ -103,7 +118,7 @@ export interface AppInfo {
 
 export interface RendererApi {
   register(input: ParticipantInput, options: RegisterOptions): Promise<RegisterResult>
-  update(id: number, input: ParticipantInput): Promise<RegisterResult>
+  update(id: number, input: ParticipantInput, badgeName?: string): Promise<RegisterResult>
   removeParticipant(id: number): Promise<boolean>
   search(query: string): Promise<Participant[]>
   recent(limit: number, origin?: string | null): Promise<Participant[]>
@@ -151,9 +166,15 @@ export interface RendererApi {
   previewInvitees(file: string): Promise<ImportPreview>
   /** Abre o seletor de arquivo e devolve a prévia, ou `null` se cancelado. */
   chooseInviteeFile(): Promise<ImportPreview | null>
-  importInvitees(file: string): Promise<ImportResult>
+  /**
+   * `adicionar` soma à lista carregada; o padrão troca a lista inteira.
+   * `empresa` entra como empresa de quem vier sem ela no arquivo.
+   */
+  importInvitees(file: string, modo?: ImportMode, empresa?: string): Promise<ImportResult>
   clearInvitees(): Promise<InviteeStatus>
   searchInvitees(term: string): Promise<Invitee[]>
+  /** Inscrito pelo número do ingresso, com o motivo quando não acha. */
+  inviteeByTicket(codigo: string): Promise<BuscaPorIngresso>
   localAddresses(): Promise<string[]>
 
   getStatus(): Promise<AppStatus>

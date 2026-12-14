@@ -169,7 +169,7 @@ export function SecaoRede({
             <div>
               <p className="text-sm font-semibold text-ink-700">Endereço para os balcões</p>
               <p className="mt-1 text-sm text-ink-600">
-                Se a busca automática não achar esta máquina, digite nos balcões:
+                Em rede de hotel a busca automática quase sempre falha. Digite nos balcões:
               </p>
               <ul className="mt-1 font-mono text-sm text-ink-900">
                 {enderecos.map((endereco) => (
@@ -194,14 +194,22 @@ export function SecaoRede({
                 onClick={() =>
                   void onSaveNow({}).then(async () => {
                     await window.api.newPairingCode()
-                    onMessage('Novo código gerado. Informe-o nos balcões.')
+                    onMessage(
+                      'Novo código gerado. Os balcões param de enviar até que o novo código ' +
+                        'seja digitado em cada um.'
+                    )
                   })
                 }
               >
                 Gerar novo código
               </Button>
             </div>
-            {settings.pairingCode ? null : (
+            {settings.pairingCode ? (
+              <p className="mt-2 text-xs text-amber-700">
+                Gerar um novo código <strong>desconecta</strong> os balcões que estão usando o
+                atual: cada um precisa do código novo para voltar a enviar.
+              </p>
+            ) : (
               <p className="mt-2 text-xs text-amber-700">
                 Sem código, qualquer aplicativo na mesma rede pode enviar cadastros.
               </p>

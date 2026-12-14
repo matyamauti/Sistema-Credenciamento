@@ -92,11 +92,103 @@ describe('proteção contra clique repetido', () => {
   })
 })
 
+describe('credenciamento pelo ingresso', () => {
+  const ingresso = { ticketCode: 'V08Z-24-YPFJ', badgeName: 'Beatriz Nunes' }
+
+  it('guarda o ingresso e o nome do crachá no cadastro', () => {
+    const result = register(env.db, input(), { requestToken: token(), extras: ingresso })
+    if (result.kind !== 'created') throw new Error('esperado created')
+    expect(result.participant.ticketCode).toBe('V08Z-24-YPFJ')
+    expect(result.participant.badgeName).toBe('Beatriz Nunes')
+  })
+
+  it('o mesmo ingresso avisa que já foi credenciado, mesmo sem e-mail', () => {
+    // Sem e-mail a checagem antiga não detectava nada: o ingresso é o que
+    // impede a segunda etiqueta para a mesma pessoa.
+    const primeiro = register(env.db, input({ email: '' }), {
+      requestToken: token(),
+      extras: ingresso
+    })
+    if (primeiro.kind !== 'created') throw new Error('esperado created')
+
+    const segundo = register(env.db, input({ email: '' }), {
+      requestToken: token(),
+      // Digitado sem hífen e em minúsculas: é o mesmo ingresso.
+      extras: { ticketCode: 'v08z24ypfj', badgeName: '' }
+    })
+    expect(segundo.kind).toBe('duplicate')
+    if (segundo.kind !== 'duplicate') throw new Error('esperado duplicate')
+    expect(segundo.reason).toBe('ingresso')
+    expect(segundo.existing.id).toBe(primeiro.participant.id)
+    expect(participantsRepo.countActive(env.db)).toBe(1)
+  })
+
+  it('"cadastrar mesmo assim" credencia de novo com o mesmo ingresso', () => {
+    register(env.db, input(), { requestToken: token(), extras: ingresso })
+    const forcado = register(env.db, input(), {
+      requestToken: token(),
+      force: true,
+      extras: ingresso
+    })
+    expect(forcado.kind).toBe('created')
+    expect(participantsRepo.countActive(env.db)).toBe(2)
+  })
+
+  it('sem ingresso, a duplicidade continua sendo pelo e-mail', () => {
+    const email = 'maria@acme.com.br'
+    register(env.db, input({ email }), { requestToken: token() })
+    const segundo = register(env.db, input({ email }), { requestToken: token() })
+    if (segundo.kind !== 'duplicate') throw new Error('esperado duplicate')
+    expect(segundo.reason).toBe('email')
+  })
+
+  it('a correção pode trocar o nome do crachá, mas não o ingresso', () => {
+    const criado = register(env.db, input(), { requestToken: token(), extras: ingresso })
+    if (criado.kind !== 'created') throw new Error('esperado created')
+
+    const corrigido = updateParticipant(
+      env.db,
+      criado.participant.id,
+      { ...criado.participant },
+      new Date(),
+      false,
+      'Bia Nunes'
+    )
+    if (corrigido.kind !== 'created') throw new Error('esperado created')
+    expect(corrigido.participant.badgeName).toBe('Bia Nunes')
+    expect(corrigido.participant.ticketCode).toBe('V08Z-24-YPFJ')
+  })
+
+  it('correção sem informar o crachá preserva o que estava gravado', () => {
+    const criado = register(env.db, input(), { requestToken: token(), extras: ingresso })
+    if (criado.kind !== 'created') throw new Error('esperado created')
+
+    const corrigido = updateParticipant(env.db, criado.participant.id, {
+      ...criado.participant,
+      company: 'Outra'
+    })
+    if (corrigido.kind !== 'created') throw new Error('esperado created')
+    expect(corrigido.participant.badgeName).toBe('Beatriz Nunes')
+  })
+})
+
 describe('duplicidade por e-mail', () => {
-  it('recusa novos cadastros sem e-mail ou telefone', () => {
-    expect(register(env.db, input({ email: '' }), { requestToken: token() }).kind).toBe('invalid')
-    expect(register(env.db, input({ phone: '' }), { requestToken: token() }).kind).toBe('invalid')
-    expect(participantsRepo.countActive(env.db)).toBe(0)
+  it('cadastra sem e-mail e sem telefone', () => {
+    expect(register(env.db, input({ email: '', phone: '' }), { requestToken: token() }).kind).toBe(
+      'created'
+    )
+    expect(participantsRepo.countActive(env.db)).toBe(1)
+  })
+
+  it('sem e-mail não há checagem de duplicata: os dois entram', () => {
+    // Aceito de propósito. Recusar quem está na fila por falta de e-mail seria
+    // pior do que deixar dois cadastros parecidos para a organização conferir.
+    register(env.db, input({ email: '', firstName: 'Ana' }), { requestToken: token() })
+    const segundo = register(env.db, input({ email: '', firstName: 'Ana' }), {
+      requestToken: token()
+    })
+    expect(segundo.kind).toBe('created')
+    expect(participantsRepo.countActive(env.db)).toBe(2)
   })
 
   it('avisa e devolve o cadastro existente, sem gravar', () => {

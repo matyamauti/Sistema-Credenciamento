@@ -12,11 +12,14 @@ import { randomUUID } from 'node:crypto'
 import { basename } from 'node:path'
 
 import type {
+  BuscaPorIngresso,
+  ImportMode,
   ImportPreview,
   ImportResult,
   Invitee,
   InviteeStatus
 } from '@shared/invitees'
+import { normalizarIngresso } from '@shared/ingresso'
 import { localDay, toLocalIso } from '@shared/time'
 import type {
   AppSettings,
@@ -49,7 +52,7 @@ import { CentralServer } from './network/server'
 import { SyncWorker } from './network/syncWorker'
 import { LabelPrinter } from './print/labelPrinter'
 import { PrintService } from './services/printing'
-import { previewInvitees, readInvitees } from './invitees/importer'
+import { aplicarEmpresaPadrao, previewInvitees, readInvitees } from './invitees/importer'
 import { register, updateParticipant } from './services/registration'
 import { createLogger, type Logger } from './util/logger'
 import { displayMachineName, machineName, resolvePaths, type AppPaths } from './util/paths'
@@ -283,6 +286,7 @@ export class AppCore {
       unconfirmedPrints: printJobs.countUnconfirmed(this.db),
       totalRegistered: participantsRepo.countActive(this.db),
       registeredToday: participantsRepo.countOnDay(this.db, localDay(new Date())),
+      registeredHere: participantsRepo.countFromHere(this.db),
       excelPath: this.excelPath(),
       lastExcelError: this.worker.error,
       sync: this.syncWorker.status()
@@ -314,8 +318,8 @@ export class AppCore {
   }
 
   /** Correção de cadastro: atualiza a MESMA linha da planilha, sem reimprimir. */
-  updateParticipantData(id: number, input: ParticipantInput): RegisterResult {
-    const result = updateParticipant(this.db, id, input, new Date(), this.replicating)
+  updateParticipantData(id: number, input: ParticipantInput, badgeName?: string): RegisterResult {
+    const result = updateParticipant(this.db, id, input, new Date(), this.replicating, badgeName)
     if (result.kind === 'created') {
       this.logger.info('Cadastro corrigido', { uuid: result.participant.uuid })
       this.syncExcelFor(result.participant).catch((error: unknown) => {
@@ -493,26 +497,47 @@ export class AppCore {
     return previewInvitees(file)
   }
 
-  /** Grava a lista lida do arquivo que o operador confirmou na prévia. */
-  async importInviteeFile(file: string): Promise<ImportResult> {
+  /**
+   * Grava a lista lida do arquivo que o operador confirmou na prévia.
+   *
+   * `substituir` troca a lista inteira; `adicionar` soma à que já está lá,
+   * que é como uma planilha e um PDF viram uma lista só.
+   */
+  async importInviteeFile(
+    file: string,
+    modo: ImportMode = 'substituir',
+    empresaPadrao = ''
+  ): Promise<ImportResult> {
     if (this.settingsCache.role !== 'central') {
       throw new Error('A lista de inscritos é carregada na Central.')
     }
 
-    const pessoas = await readInvitees(file)
-    const list = inviteesRepo.replaceAll(this.db, pessoas, {
+    const pessoas = aplicarEmpresaPadrao(await readInvitees(file), empresaPadrao)
+    const anterior = inviteesRepo.current(this.db)
+    const somando = modo === 'adicionar' && anterior !== null
+    const meta = {
       // Versão nova a cada importação: é o que faz cada balcão perceber a
       // mudança no batimento seguinte e baixar sozinho.
       version: randomUUID(),
-      source: basename(file),
+      source: somando ? juntarFontes(anterior.source, basename(file)) : basename(file),
       importedAt: toLocalIso(new Date())
-    })
+    }
 
-    this.logger.info(`Lista de inscritos importada: ${list.count} pessoa(s)`, {
-      arquivo: list.source
-    })
+    const { list, added, duplicates } = somando
+      ? inviteesRepo.appendAll(this.db, pessoas, meta)
+      : {
+          list: inviteesRepo.replaceAll(this.db, pessoas, meta),
+          added: pessoas.length,
+          duplicates: 0
+        }
+
+    this.logger.info(
+      `Lista de inscritos ${somando ? 'ampliada' : 'importada'}: ${added} pessoa(s)` +
+        `${duplicates > 0 ? `, ${duplicates} já estavam` : ''}; total ${list.count}`,
+      { arquivo: basename(file), origem: list.source }
+    )
     this.pushStatus()
-    return { imported: list.count, list }
+    return { imported: added, duplicates, list }
   }
 
   clearInvitees(): void {
@@ -526,6 +551,26 @@ export class AppCore {
 
   searchInvitees(term: string): Invitee[] {
     return inviteesRepo.search(this.db, String(term ?? ''))
+  }
+
+  /**
+   * Inscrito pelo número do ingresso — o que o balcão usa para credenciar sem
+   * digitar nada.
+   *
+   * Devolve o motivo junto, porque "não encontrei" tem causas que pedem ações
+   * opostas: conferir o código é inútil quando a lista carregada sequer tem a
+   * coluna de ingresso.
+   */
+  inviteeByTicket(codigo: string): BuscaPorIngresso {
+    const lista = inviteesRepo.current(this.db)
+    if (!lista) return { situacao: 'sem-lista' }
+
+    if (inviteesRepo.countComIngresso(this.db) === 0) {
+      return { situacao: 'lista-sem-ingresso', source: lista.source }
+    }
+
+    const invitee = inviteesRepo.findByTicket(this.db, normalizarIngresso(String(codigo ?? '')))
+    return invitee ? { situacao: 'achado', invitee } : { situacao: 'nao-encontrado' }
   }
 
   forgetCounter(name: string): boolean {
@@ -556,4 +601,25 @@ export class AppCore {
     }
     this.logger.info('Aplicativo encerrado')
   }
+}
+
+/**
+ * Nome da origem quando a lista vem de mais de um arquivo.
+ *
+ * O operador precisa reconhecer de onde veio a lista que está valendo. Nomes
+ * demais não cabem na tela, e a partir daí a contagem diz mais do que a
+ * enumeração cortada no meio.
+ */
+function juntarFontes(anterior: string, novo: string): string {
+  const jaContado = /^(\d+) arquivos$/.exec(anterior.trim())
+  if (jaContado) return `${Number(jaContado[1]) + 1} arquivos`
+
+  const partes = anterior
+    .split(' + ')
+    .map((parte) => parte.trim())
+    .filter((parte) => parte !== '')
+  if (!partes.includes(novo)) partes.push(novo)
+
+  const juntas = partes.join(' + ')
+  return juntas.length <= 80 ? juntas : `${partes.length} arquivos`
 }

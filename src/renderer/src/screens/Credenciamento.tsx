@@ -4,11 +4,25 @@
 
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 
-import type { Invitee } from '@shared/invitees'
-import { fullName } from '@shared/normalize'
+import { CONTATO_PADRAO } from '@shared/contato'
+import type { BuscaPorIngresso, Invitee } from '@shared/invitees'
+import { labelName } from '@shared/label'
+import { formatPhoneBr, fullName } from '@shared/normalize'
 import { formatTimeBr } from '@shared/time'
-import type { FieldErrors, Participant, ParticipantInput } from '@shared/types'
-import { firstErrorField, MAX_LENGTHS, validateParticipant } from '@shared/validate'
+import {
+  SEM_EXTRAS,
+  type DuplicateReason,
+  type FieldErrors,
+  type Participant,
+  type ParticipantExtras,
+  type ParticipantInput
+} from '@shared/types'
+import {
+  FIELD_ORDER,
+  firstErrorField,
+  MAX_LENGTHS,
+  validateParticipant
+} from '@shared/validate'
 
 import { Button } from '../components/Button'
 import {
@@ -20,6 +34,60 @@ import { Field } from '../components/Field'
 import { Modal } from '../components/Modal'
 import { SugestoesInscritos } from '../components/SugestoesInscritos'
 import eventBackground from '../assets/evento.jpg'
+
+/** Por que a busca por ingresso não achou ninguém, em português e com saída. */
+const MENSAGEM_INGRESSO: Record<
+  Exclude<BuscaPorIngresso['situacao'], 'achado'>,
+  string
+> = {
+  'sem-lista':
+    'Esta máquina não tem lista de inscritos. Importe a lista na Central, em ' +
+    'Consulta → Inscritos — os balcões recebem sozinhos pela rede.',
+  'lista-sem-ingresso':
+    'A lista carregada não tem números de ingresso: ela veio de um arquivo sem a coluna ' +
+    '"Nº ingresso". Importe de novo o arquivo do sistema de inscrição na Central, em ' +
+    'Consulta → Inscritos.',
+  'nao-encontrado':
+    'Ingresso não encontrado na lista desta máquina. Confira o código ou importe a lista ' +
+    'atualizada na Central — quem se inscreveu depois da exportação não está nela.'
+}
+
+/**
+ * Conferência do ingresso antes de gravar: mostra de quem é o código digitado.
+ *
+ * Existe porque imprimir é irreversível — a etiqueta sai e a pessoa leva. Ver
+ * o nome antes custa um clique e resolve o caso do código ditado por telefone
+ * ou lido de um ingresso amassado.
+ */
+function PreviaDoIngresso({ inscrito }: { inscrito: Invitee }): React.JSX.Element {
+  const linhas: Array<[string, string]> = [
+    ['Nome completo', fullName(inscrito)],
+    ['E-mail', inscrito.email],
+    ['Telefone', formatPhoneBr(inscrito.phone)],
+    ['Empresa', inscrito.company],
+    ['Cargo', inscrito.jobTitle],
+    ['Nº do ingresso', inscrito.ticketCode]
+  ]
+
+  return (
+    <div className="mt-3 rounded-lg border border-brand-300 bg-brand-50 px-4 py-3">
+      <p className="text-xs font-semibold tracking-wide text-ink-500 uppercase">
+        Vai sair na etiqueta
+      </p>
+      <p className="text-xl leading-tight font-bold text-ink-900">{labelName(inscrito)}</p>
+      <dl className="mt-3 grid gap-x-4 gap-y-1 text-sm sm:grid-cols-2">
+        {linhas.map(([rotulo, valor]) => (
+          <div key={rotulo} className="flex gap-2">
+            <dt className="shrink-0 text-ink-500">{rotulo}:</dt>
+            <dd className={valor === '' ? 'text-ink-400 italic' : 'text-ink-800'}>
+              {valor === '' ? 'em branco' : valor}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  )
+}
 
 const EMPTY: ParticipantInput = {
   firstName: '',
@@ -64,7 +132,23 @@ export function Credenciamento({
   const [submitting, setSubmitting] = useState(false)
   const [busy, setBusy] = useState(false)
   const [duplicate, setDuplicate] = useState<Participant | null>(null)
+  const [motivoDuplicidade, setMotivoDuplicidade] = useState<DuplicateReason>('email')
   const [feedback, setFeedback] = useState<Feedback | null>(null)
+
+  // Ingresso e nome de crachá da pessoa escolhida na lista. Ficam em ref, e
+  // não em estado, porque não desenham nada: só viajam junto do cadastro.
+  const extrasRef = useRef<ParticipantExtras>(SEM_EXTRAS)
+
+  // Diálogo de busca pelo número do ingresso. É também a porta do leitor de
+  // QR: um leitor USB digita o código e manda Enter, que é o que o campo já
+  // espera — por isso a caixa é uma só, sem modo separado para o leitor.
+  const [dialogoIngresso, setDialogoIngresso] = useState(false)
+  const [codigoIngresso, setCodigoIngresso] = useState('')
+  const [erroIngresso, setErroIngresso] = useState('')
+  const [buscandoIngresso, setBuscandoIngresso] = useState(false)
+  // Quem o código achou, quando o operador pediu para ver antes de imprimir.
+  const [previaIngresso, setPreviaIngresso] = useState<Invitee | null>(null)
+  const ingressoRef = useRef<HTMLInputElement>(null)
 
   // Sugestões da lista de inscritos. `buscando` é o que mantém a lista fechada
   // depois de escolher ou desistir: sem ele, preencher os campos reabriria a
@@ -198,21 +282,37 @@ export function Credenciamento({
     setCampoNome(null)
   }, [])
 
-  /** Preenche os seis campos; tudo segue editável antes de credenciar. */
+  /**
+   * Preenche os seis campos; tudo segue editável antes de credenciar.
+   *
+   * O cursor vai para o primeiro campo EM BRANCO que a lista não preencheu —
+   * numa lista sem cargo, é o Cargo. O operador cai direto no que falta, em vez
+   * de procurar. A ordem é a visual do formulário, não a dos obrigatórios: com
+   * o cadastro aceitando campo vazio, "obrigatório" deixaria de apontar para
+   * onde o operador precisa digitar.
+   */
   const escolherInscrito = useCallback(
     (inscrito: Invitee) => {
-      setValues({
+      const preenchidos: ParticipantInput = {
         firstName: inscrito.firstName,
         lastName: inscrito.lastName,
         email: inscrito.email,
         phone: inscrito.phone,
         company: inscrito.company,
         jobTitle: inscrito.jobTitle
-      })
+      }
+      setValues(preenchidos)
+      extrasRef.current = { ticketCode: inscrito.ticketCode, badgeName: inscrito.badgeName }
       setErrors({})
       fecharSugestoes()
-      firstNameRef.current?.focus()
+
+      const faltando = FIELD_ORDER.find((campo) => preenchidos[campo].trim() === '')
+      const destino = faltando ? refs[faltando] : firstNameRef
+      destino.current?.focus()
     },
+    // `refs` é reconstruído a cada render com os mesmos objetos de ref; não
+    // entra na dependência, como no resto da tela.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [fecharSugestoes]
   )
 
@@ -259,6 +359,7 @@ export function Credenciamento({
 
   const reset = useCallback(() => {
     tokenRef.current = null
+    extrasRef.current = SEM_EXTRAS
     setValues(EMPTY)
     setErrors({})
     setDuplicate(null)
@@ -266,11 +367,17 @@ export function Credenciamento({
     firstNameRef.current?.focus()
   }, [fecharSugestoes])
 
+  /**
+   * `dados` e `extras` existem para o caminho do ingresso: ele credencia sem
+   * passar pelo formulário, e esperar o `setValues` chegar ao estado
+   * cadastraria a pessoa anterior.
+   */
   const submit = useCallback(
-    async (force: boolean) => {
+    async (force: boolean, dados?: ParticipantInput, extras?: ParticipantExtras) => {
       if (submitting) return
 
-      const { ok, errors: validation, value } = validateParticipant(values)
+      if (extras) extrasRef.current = extras
+      const { ok, errors: validation, value } = validateParticipant(dados ?? values)
       if (!ok) {
         setErrors(validation)
         focusFirstError(validation)
@@ -286,11 +393,16 @@ export function Credenciamento({
 
       setSubmitting(true)
       try {
-        const result = await window.api.register(value, { requestToken, force })
+        const result = await window.api.register(value, {
+          requestToken,
+          force,
+          extras: extrasRef.current
+        })
 
         if (result.kind === 'created' || result.kind === 'already-registered') {
           const participant = result.participant
           tokenRef.current = null
+          extrasRef.current = SEM_EXTRAS
           setDuplicate(null)
           setValues(EMPTY)
           setBuscando(false)
@@ -299,7 +411,8 @@ export function Credenciamento({
           setFeedback({
             uuid: participant.uuid,
             participantId: participant.id,
-            name: fullName(participant),
+            // O nome que foi para a etiqueta, que pode ser o do crachá.
+            name: labelName(participant),
             ...(result.kind === 'created'
               ? { excel: 'running' as StepState, print: 'running' as StepState }
               : deriveSteps(participant))
@@ -312,6 +425,7 @@ export function Credenciamento({
         }
 
         if (result.kind === 'duplicate') {
+          setMotivoDuplicidade(result.reason)
           setDuplicate(result.existing)
           return
         }
@@ -326,6 +440,91 @@ export function Credenciamento({
     },
     [focusFirstError, submitting, values]
   )
+
+  /**
+   * Credenciar pelo número do ingresso.
+   *
+   * Acha na lista e grava direto — a pessoa já comprou o ingresso, os dados já
+   * são dela, e o balcão não precisa digitar nada. Código errado dá "não
+   * encontrado": como a comparação é por igualdade, um caractere trocado nunca
+   * imprime a etiqueta de outra pessoa.
+   */
+  const buscarPorIngresso = useCallback(async (apenasVisualizar = false): Promise<void> => {
+    const digitado = codigoIngresso.trim()
+    if (digitado === '' || buscandoIngresso) return
+
+    setBuscandoIngresso(true)
+    setErroIngresso('')
+    try {
+      const resultado = await window.api.inviteeByTicket(digitado)
+
+      if (resultado.situacao !== 'achado') {
+        // Cada causa pede uma ação diferente: mandar conferir o código é
+        // inútil quando o problema é a lista que está carregada.
+        setErroIngresso(MENSAGEM_INGRESSO[resultado.situacao])
+        setPreviaIngresso(null)
+        // O código fica à vista — "confira o código" não serve de nada com o
+        // campo apagado —, mas selecionado: a próxima leitura do QR substitui
+        // tudo, em vez de emendar no texto anterior.
+        ingressoRef.current?.focus()
+        ingressoRef.current?.select()
+        return
+      }
+
+      const inscrito = resultado.invitee
+
+      if (apenasVisualizar) {
+        setPreviaIngresso(inscrito)
+        return
+      }
+
+      const dados: ParticipantInput = {
+        firstName: inscrito.firstName,
+        lastName: inscrito.lastName,
+        email: inscrito.email,
+        phone: inscrito.phone,
+        company: inscrito.company,
+        jobTitle: inscrito.jobTitle
+      }
+
+      setDialogoIngresso(false)
+      setCodigoIngresso('')
+      setPreviaIngresso(null)
+      // O formulário recebe os dados antes de gravar: se o cadastro cair no
+      // diálogo de duplicidade, "Cadastrar mesmo assim" tem o que cadastrar e
+      // o operador enxerga de quem se trata.
+      setValues(dados)
+      setErrors({})
+      fecharSugestoes()
+      await submit(false, dados, {
+        ticketCode: inscrito.ticketCode,
+        badgeName: inscrito.badgeName
+      })
+    } catch {
+      setErroIngresso('Erro inesperado ao procurar o ingresso. Tente de novo.')
+    } finally {
+      setBuscandoIngresso(false)
+    }
+  }, [buscandoIngresso, codigoIngresso, fecharSugestoes, submit])
+
+  const abrirDialogoIngresso = useCallback((): void => {
+    setErroIngresso('')
+    setCodigoIngresso('')
+    setPreviaIngresso(null)
+    setDialogoIngresso(true)
+  }, [])
+
+  // F2 em qualquer lugar da tela abre a busca por ingresso. Com um diálogo
+  // aberto, não: Esc fecha primeiro, para o operador não empilhar janelas.
+  useEffect(() => {
+    const onKeyDown = (event: globalThis.KeyboardEvent): void => {
+      if (event.key !== 'F2' || dialogoIngresso || duplicate) return
+      event.preventDefault()
+      abrirDialogoIngresso()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [abrirDialogoIngresso, dialogoIngresso, duplicate])
 
   const onSubmitForm = (event: FormEvent): void => {
     event.preventDefault()
@@ -357,7 +556,7 @@ export function Credenciamento({
       setFeedback({
         uuid: participant.uuid,
         participantId: participant.id,
-        name: fullName(participant),
+        name: labelName(participant),
         excel: steps.excel,
         print: attempt.status === 'sent' ? 'ok' : 'failed',
         printMessage: attempt.message
@@ -444,7 +643,8 @@ export function Credenciamento({
                 Dados do participante
               </h2>
               <p className="mt-1 text-sm text-ink-500">
-                Campos com <span className="text-red-600">*</span> são obrigatórios.
+                Só o <span className="font-semibold text-ink-700">Nome</span> é obrigatório. Em
+                E-mail e Telefone, clique na label para usar o padrão da organização.
               </p>
 
               <div className="registration-fields">
@@ -457,6 +657,7 @@ export function Credenciamento({
                     onChange={(value) => {
                       setBuscando(true)
                       setCampoNome('firstName')
+                      extrasRef.current = { ...extrasRef.current, badgeName: '' }
                       setValues((v) => ({ ...v, firstName: value }))
                     }}
                     onKeyDown={onNomeKeyDown}
@@ -479,11 +680,11 @@ export function Credenciamento({
                   <Field
                     id="lastName"
                     label="Sobrenome"
-                    required
                     value={values.lastName}
                     onChange={(value) => {
                       setBuscando(true)
                       setCampoNome('lastName')
+                      extrasRef.current = { ...extrasRef.current, badgeName: '' }
                       setValues((v) => ({ ...v, lastName: value }))
                     }}
                     onKeyDown={onNomeKeyDown}
@@ -505,7 +706,6 @@ export function Credenciamento({
                 <Field
                   id="email"
                   label="E-mail"
-                  required
                   type="email"
                   autoComplete="email"
                   value={values.email}
@@ -513,11 +713,11 @@ export function Credenciamento({
                   error={errors.email}
                   inputRef={emailRef}
                   maxLength={MAX_LENGTHS.email}
+                  padrao={CONTATO_PADRAO.email}
                 />
                 <Field
                   id="phone"
                   label="Telefone"
-                  required
                   type="tel"
                   autoComplete="tel"
                   value={values.phone}
@@ -525,12 +725,11 @@ export function Credenciamento({
                   error={errors.phone}
                   inputRef={phoneRef}
                   maxLength={MAX_LENGTHS.phone}
-                  hint="Com DDD. Aceita 0 na frente e +55."
+                  padrao={CONTATO_PADRAO.phone}
                 />
                 <Field
                   id="company"
                   label="Empresa"
-                  required
                   value={values.company}
                   onChange={(value) => setValues((v) => ({ ...v, company: value }))}
                   error={errors.company}
@@ -540,7 +739,6 @@ export function Credenciamento({
                 <Field
                   id="jobTitle"
                   label="Cargo"
-                  required
                   value={values.jobTitle}
                   onChange={(value) => setValues((v) => ({ ...v, jobTitle: value }))}
                   error={errors.jobTitle}
@@ -562,14 +760,102 @@ export function Credenciamento({
                   Limpar
                 </Button>
               </div>
+
+              <div className="mt-3">
+                <Button
+                  variant="secondary"
+                  onClick={abrirDialogoIngresso}
+                  disabled={submitting}
+                  className="w-full sm:w-auto"
+                >
+                  Código do ingresso
+                </Button>
+              </div>
             </form>
           </div>
         </div>
       </div>
 
+      {dialogoIngresso ? (
+        <Modal
+          title="Credenciar pelo código do ingresso"
+          initialFocusRef={ingressoRef}
+          onClose={() => setDialogoIngresso(false)}
+          footer={
+            <>
+              <Button
+                variant="secondary"
+                disabled={buscandoIngresso || codigoIngresso.trim() === ''}
+                onClick={() => void buscarPorIngresso(true)}
+              >
+                Visualizar
+              </Button>
+              <Button
+                variant="primary"
+                disabled={buscandoIngresso || codigoIngresso.trim() === ''}
+                onClick={() => void buscarPorIngresso()}
+              >
+                {buscandoIngresso ? 'Procurando…' : 'Credenciar e imprimir'}
+              </Button>
+              <Button variant="ghost" onClick={() => setDialogoIngresso(false)}>
+                Cancelar
+              </Button>
+            </>
+          }
+        >
+          <label className="flex flex-col gap-1">
+            <span className="text-sm font-semibold text-ink-700">
+              Número do ingresso
+            </span>
+            <input
+              ref={ingressoRef}
+              value={codigoIngresso}
+              onChange={(event) => {
+                setCodigoIngresso(event.target.value)
+                setErroIngresso('')
+                // A prévia é de outro código assim que a primeira tecla cai.
+                setPreviaIngresso(null)
+              }}
+              onKeyDown={(event) => {
+                // Enter confirma — é também o que um leitor de QR manda no
+                // fim da leitura, sem o operador encostar no teclado.
+                if (event.key !== 'Enter') return
+                event.preventDefault()
+                event.stopPropagation()
+                void buscarPorIngresso()
+              }}
+              placeholder="V08Z-24-YPFJ"
+              spellCheck={false}
+              autoComplete="off"
+              maxLength={40}
+              className="field-input font-mono tracking-wider uppercase"
+            />
+          </label>
+
+          {erroIngresso ? (
+            <p role="alert" className="mt-2 text-sm font-medium text-red-600">
+              {erroIngresso}
+            </p>
+          ) : previaIngresso ? (
+            <PreviaDoIngresso inscrito={previaIngresso} />
+          ) : (
+            <p className="mt-2 text-sm text-ink-500">
+              Está no ingresso da pessoa, ao lado do QR Code. Achando na lista, o cadastro é
+              gravado e a etiqueta sai na hora — hífens e maiúsculas não importam.
+              <strong className="font-semibold"> Visualizar</strong> mostra de quem é o código
+              sem imprimir nada.
+            </p>
+          )}
+        </Modal>
+      ) : null}
+
       {duplicate ? (
         <Modal
-          title="Já existe cadastro com este e-mail"
+          title={
+            motivoDuplicidade === 'ingresso'
+              ? 'Este ingresso já foi credenciado'
+              : 'Já existe cadastro com este e-mail'
+          }
           tone="brand"
           onClose={() => {
             setDuplicate(null)
@@ -599,7 +885,13 @@ export function Credenciamento({
           <p className="mt-1 text-sm text-ink-600">
             {[duplicate.company, duplicate.jobTitle].filter(Boolean).join(' — ') || 'Sem empresa'}
           </p>
-          <p className="mt-1 text-sm text-ink-600">{duplicate.email}</p>
+          <p className="mt-1 text-sm text-ink-600">
+            {motivoDuplicidade === 'ingresso' ? (
+              <span className="font-mono">{duplicate.ticketCode}</span>
+            ) : (
+              duplicate.email
+            )}
+          </p>
           <p className="mt-3 text-sm text-ink-500">
             Credenciado às {formatTimeBr(duplicate.createdAt)}. Reimprimir não cria outro
             cadastro nem acrescenta linha à planilha.

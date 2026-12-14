@@ -1,5 +1,13 @@
+import { normalizarIngresso } from '@shared/ingresso'
 import { searchKey, stripAccents } from '@shared/normalize'
-import type { Participant, ParticipantInput, PrintKind, PrintStatus } from '@shared/types'
+import {
+  SEM_EXTRAS,
+  type Participant,
+  type ParticipantExtras,
+  type ParticipantInput,
+  type PrintKind,
+  type PrintStatus
+} from '@shared/types'
 
 import type { Db } from '../types'
 
@@ -12,6 +20,8 @@ interface Row {
   phone: string
   company: string
   job_title: string
+  ticket_code: string
+  badge_name: string
   created_at: string
   updated_at: string | null
   origin: string | null
@@ -32,7 +42,8 @@ interface Row {
  */
 const SELECT = `
   SELECT p.id, p.uuid, p.first_name, p.last_name, p.email, p.phone,
-         p.company, p.job_title, p.created_at, p.updated_at, p.origin,
+         p.company, p.job_title, p.ticket_code, p.badge_name,
+         p.created_at, p.updated_at, p.origin,
          er.row_index AS excel_row,
          (SELECT COUNT(*) FROM excel_outbox o
            WHERE o.uuid = p.uuid AND o.done_at IS NULL) AS excel_pending,
@@ -57,6 +68,8 @@ function map(row: Row): Participant {
     phone: row.phone,
     company: row.company,
     jobTitle: row.job_title,
+    ticketCode: row.ticket_code,
+    badgeName: row.badge_name,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     origin: row.origin,
@@ -80,18 +93,22 @@ export interface InsertArgs {
   uuid: string
   requestToken: string
   value: ParticipantInput
+  /** Ingresso e nome de crachá; vazios quando a pessoa não veio da lista. */
+  extras?: ParticipantExtras
   createdAt: string
   createdDay: string
 }
 
 export function insert(db: Db, args: InsertArgs): number {
   const { value } = args
+  const extras = args.extras ?? SEM_EXTRAS
   const result = db
     .prepare(
       `INSERT INTO participants
          (uuid, request_token, first_name, last_name, email, phone, company,
-          job_title, email_norm, search_norm, created_at, created_day)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          job_title, email_norm, search_norm, created_at, created_day,
+          ticket_code, ticket_norm, badge_name)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .run(
       args.uuid,
@@ -105,7 +122,10 @@ export function insert(db: Db, args: InsertArgs): number {
       value.email,
       searchKey(value),
       args.createdAt,
-      args.createdDay
+      args.createdDay,
+      extras.ticketCode,
+      normalizarIngresso(extras.ticketCode),
+      extras.badgeName
     )
   return Number(result.lastInsertRowid)
 }
@@ -114,6 +134,7 @@ export interface RemoteRecord {
   uuid: string
   requestToken: string
   value: ParticipantInput
+  extras?: ParticipantExtras
   createdAt: string
   createdDay: string
   updatedAt: string | null
@@ -129,12 +150,13 @@ export interface RemoteRecord {
  */
 export function upsertFromRemote(db: Db, record: RemoteRecord): boolean {
   const { value } = record
+  const extras = record.extras ?? SEM_EXTRAS
   const result = db.prepare(
     `INSERT INTO participants
        (uuid, request_token, first_name, last_name, email, phone, company,
         job_title, email_norm, search_norm, created_at, created_day,
-        updated_at, origin)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        updated_at, origin, ticket_code, ticket_norm, badge_name)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(uuid) DO UPDATE SET
        first_name  = excluded.first_name,
        last_name   = excluded.last_name,
@@ -145,7 +167,10 @@ export function upsertFromRemote(db: Db, record: RemoteRecord): boolean {
        email_norm  = excluded.email_norm,
        search_norm = excluded.search_norm,
        updated_at  = excluded.updated_at,
-       origin      = excluded.origin
+       origin      = excluded.origin,
+       ticket_code = excluded.ticket_code,
+       ticket_norm = excluded.ticket_norm,
+       badge_name  = excluded.badge_name
      WHERE participants.deleted_at IS NULL`
   ).run(
     record.uuid,
@@ -161,7 +186,10 @@ export function upsertFromRemote(db: Db, record: RemoteRecord): boolean {
     record.createdAt,
     record.createdDay,
     record.updatedAt,
-    record.origin
+    record.origin,
+    extras.ticketCode,
+    normalizarIngresso(extras.ticketCode),
+    extras.badgeName
   )
   return result.changes > 0
 }
@@ -179,11 +207,23 @@ export function crossCounterDuplicates(db: Db): string[] {
   return rows.map((r) => r.email_norm)
 }
 
-export function update(db: Db, id: number, value: ParticipantInput, updatedAt: string): void {
+/**
+ * Correção de cadastro. O ingresso NÃO é editável — ele veio do arquivo e é a
+ * prova de qual ingresso foi usado; o nome do crachá é, porque é o que sai
+ * impresso e precisa poder ser corrigido no balcão.
+ */
+export function update(
+  db: Db,
+  id: number,
+  value: ParticipantInput,
+  badgeName: string,
+  updatedAt: string
+): void {
   db.prepare(
     `UPDATE participants
         SET first_name = ?, last_name = ?, email = ?, phone = ?, company = ?,
-            job_title = ?, email_norm = ?, search_norm = ?, updated_at = ?
+            job_title = ?, email_norm = ?, search_norm = ?, badge_name = ?,
+            updated_at = ?
       WHERE id = ? AND deleted_at IS NULL`
   ).run(
     value.firstName,
@@ -194,6 +234,7 @@ export function update(db: Db, id: number, value: ParticipantInput, updatedAt: s
     value.jobTitle,
     value.email,
     searchKey(value),
+    badgeName,
     updatedAt,
     id
   )
@@ -229,6 +270,21 @@ export function findByEmail(db: Db, emailNorm: string): Participant | null {
          ORDER BY p.id DESC LIMIT 1`
     )
     .get(emailNorm) as Row | undefined
+  return row ? map(row) : null
+}
+
+/**
+ * Cadastro ativo mais recente feito com este ingresso.
+ * Recebe o código já normalizado, como `inviteesRepo.findByTicket`.
+ */
+export function findByTicket(db: Db, ticketNorm: string): Participant | null {
+  if (!ticketNorm) return null
+  const row = db
+    .prepare(
+      `${SELECT} WHERE p.ticket_norm = ? AND p.deleted_at IS NULL
+         ORDER BY p.id DESC LIMIT 1`
+    )
+    .get(ticketNorm) as Row | undefined
   return row ? map(row) : null
 }
 
@@ -287,6 +343,20 @@ export function listAll(db: Db): Participant[] {
 export function countActive(db: Db): number {
   const row = db
     .prepare('SELECT COUNT(*) AS c FROM participants WHERE deleted_at IS NULL')
+    .get() as { c: number }
+  return row.c
+}
+
+/**
+ * Cadastros feitos nesta máquina. `origin IS NULL` é a marca de quem foi
+ * atendido aqui: o que chega de um balcão sempre traz o nome dele. Na Central
+ * que também atende, é isto que separa o balcão dela do resto do evento.
+ */
+export function countFromHere(db: Db): number {
+  const row = db
+    .prepare(
+      'SELECT COUNT(*) AS c FROM participants WHERE deleted_at IS NULL AND origin IS NULL'
+    )
     .get() as { c: number }
   return row.c
 }

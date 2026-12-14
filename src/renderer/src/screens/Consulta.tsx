@@ -8,6 +8,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 
+import { CONTATO_PADRAO } from '@shared/contato'
 import { formatPhoneBr, fullName } from '@shared/normalize'
 import { formatDateTimeBr, formatTimeBr } from '@shared/time'
 import type {
@@ -371,6 +372,9 @@ function EditModal({ participant, onClose, onSaved }: EditModalProps): React.JSX
     company: participant.company,
     jobTitle: participant.jobTitle
   })
+  // O nome do crachá vem da lista de inscritos e é o que sai impresso; fica
+  // editável porque, errado, nenhuma reimpressão o corrigiria.
+  const [badgeName, setBadgeName] = useState(participant.badgeName)
   const [errors, setErrors] = useState<FieldErrors>({})
   const [saving, setSaving] = useState(false)
 
@@ -383,7 +387,7 @@ function EditModal({ participant, onClose, onSaved }: EditModalProps): React.JSX
     setErrors({})
     setSaving(true)
     try {
-      const result = await window.api.update(participant.id, value)
+      const result = await window.api.update(participant.id, value, badgeName.trim())
       if (result.kind === 'created') {
         await onSaved(result.participant, reprintNow)
         return
@@ -427,7 +431,6 @@ function EditModal({ participant, onClose, onSaved }: EditModalProps): React.JSX
         <Field
           id="edit-lastName"
           label="Sobrenome"
-          required
           value={values.lastName}
           onChange={(value) => setValues((v) => ({ ...v, lastName: value }))}
           error={errors.lastName}
@@ -436,27 +439,26 @@ function EditModal({ participant, onClose, onSaved }: EditModalProps): React.JSX
         <Field
           id="edit-email"
           label="E-mail"
-          required
           type="email"
           value={values.email}
           onChange={(value) => setValues((v) => ({ ...v, email: value }))}
           error={errors.email}
           maxLength={MAX_LENGTHS.email}
+          padrao={CONTATO_PADRAO.email}
         />
         <Field
           id="edit-phone"
           label="Telefone"
-          required
           type="tel"
           value={values.phone}
           onChange={(value) => setValues((v) => ({ ...v, phone: value }))}
           error={errors.phone}
           maxLength={MAX_LENGTHS.phone}
+          padrao={CONTATO_PADRAO.phone}
         />
         <Field
           id="edit-company"
           label="Empresa"
-          required
           value={values.company}
           onChange={(value) => setValues((v) => ({ ...v, company: value }))}
           error={errors.company}
@@ -465,11 +467,18 @@ function EditModal({ participant, onClose, onSaved }: EditModalProps): React.JSX
         <Field
           id="edit-jobTitle"
           label="Cargo"
-          required
           value={values.jobTitle}
           onChange={(value) => setValues((v) => ({ ...v, jobTitle: value }))}
           error={errors.jobTitle}
           maxLength={MAX_LENGTHS.jobTitle}
+        />
+        <Field
+          id="edit-badgeName"
+          label="Nome na etiqueta"
+          value={badgeName}
+          onChange={setBadgeName}
+          maxLength={MAX_LENGTHS.firstName + MAX_LENGTHS.lastName}
+          hint="Em branco, a etiqueta usa Nome + Sobrenome."
         />
       </div>
 
